@@ -27,7 +27,9 @@ from game_art import imaging
 from game_art.errors import GAError, InputError, UpstreamError
 from game_art.providers.base import ImageRequest
 from game_art.steps import (
+    DEFAULT_QC_STANDARD,
     DEFAULT_QC_THRESHOLD,
+    QC_STANDARDS,
     CommonIssue,
     QCResult,
     common_issues,
@@ -248,6 +250,12 @@ class GAQCReview:
                     "超出这个范围，节点上才提示偏大或偏小并出现「调整大小」按钮。\n"
                     "调大：更宽松，少提示。填 0：只要不是正好等于目标就提示。\n"
                     "填负数（例如 -1）：不检查主体大小，节点上不显示占比，也不出现「调整大小」按钮。")}),
+                "standard": (list(QC_STANDARDS), {"default": DEFAULT_QC_STANDARD, "tooltip": (
+                    "按哪套标准质检：\n"
+                    "· 单张资产（默认）：对照描述和风格卡逐条检查。\n"
+                    "· 序列帧：一张图里排了好几帧时用。只看是不是每格一帧、各帧是不是同一个东西、"
+                    "相邻两帧有没有变化、有没有多画分隔线和文字；不查单帧的细节，"
+                    "帧的大小和对齐由「序列帧」节点在本机量。")}),
             },
         }
 
@@ -265,7 +273,8 @@ class GAQCReview:
             tag: str = "", refs: list[Image.Image] | None = None, fix_with_refs: bool = True,
             fix_quality: str = "high", fix_fidelity: str = "high", edit_model: str = "",
             auto_qc: bool = True, subject_ratio: float = imaging.DEFAULT_SUBJECT_RATIO,
-            subject_tolerance: float = imaging.SUBJECT_TOLERANCE) -> dict[str, Any]:
+            subject_tolerance: float = imaging.SUBJECT_TOLERANCE,
+            standard: str = DEFAULT_QC_STANDARD) -> dict[str, Any]:
         job = parse_fix(fix)
         router = common.get_router()
         fixed_from = ""
@@ -294,7 +303,7 @@ class GAQCReview:
             if not want:
                 raise InputError("no_brief", "质检需要知道这张图原本想要什么：请在 brief 里写上描述")
             r = qc_score(router, base, brief=want, style=style, threshold=threshold,
-                         tag=resolve_tag(tag, stored), profile=profile)
+                         tag=resolve_tag(tag, stored), profile=profile, standard=standard)
             ui = {"threshold": threshold, "note": "", "mode": "qc", "base": job[0], "model": "", "common": [],
                   "results": [{"score": r.score, "passed": r.passed,
                                "issues": [d.model_dump() for d in r.details]}]}
@@ -363,7 +372,8 @@ class GAQCReview:
 
         out_meta.pop("qc", None)
         results: list[QCResult | None] = [
-            qc_score(router, im, brief=want, style=style, threshold=threshold, tag=tag, profile=profile)
+            qc_score(router, im, brief=want, style=style, threshold=threshold, tag=tag, profile=profile,
+                     standard=standard)
             if auto_qc else None for im in pils]
         checked = [r for r in results if r is not None]
         shared: list[CommonIssue] = []

@@ -19,7 +19,8 @@ from game_art.style import StyleCard
 from tests.conftest import write_cfg
 
 ALL = {"GAStyleCard", "GAReferenceImages", "GAPromptExpand", "GAReferenceAnalyze", "GACloudGenerate", "GACloudEdit",
-       "GARemoveBackground", "GAMakeSeamless", "GAQCScore", "GAQCReview", "GAComposeTemplate", "GASaveAsset"}
+       "GARemoveBackground", "GAMakeSeamless", "GAQCScore", "GAQCReview", "GAComposeTemplate", "GASaveAsset",
+       "GASpriteSheet"}
 
 
 @pytest.fixture(autouse=True)
@@ -411,8 +412,9 @@ def test_qc_review_lazy_inputs() -> None:
     assert spec["optional"]["meta"][1]["lazy"] and "lazy" not in spec["optional"]["style"][1]
     # 参考图节点不花钱，不用按需读取；新加的开关排在最后，旧工作流里存的参数位置不会错开
     assert "lazy" not in spec["optional"]["refs"][1]
-    assert list(spec["optional"])[-7:] == ["fix_with_refs", "fix_quality", "fix_fidelity", "edit_model", "auto_qc",
-                                           "subject_ratio", "subject_tolerance"]
+    assert list(spec["optional"])[-8:] == ["fix_with_refs", "fix_quality", "fix_fidelity", "edit_model", "auto_qc",
+                                           "subject_ratio", "subject_tolerance", "standard"]
+    assert spec["optional"]["standard"][0] == ["单张资产", "序列帧"]
     assert spec["optional"]["auto_qc"][1]["default"] is True
     assert spec["optional"]["fix_quality"][1]["default"] == "high"
     assert spec["optional"]["fix_fidelity"][1]["default"] == "high"
@@ -1137,3 +1139,66 @@ def test_make_seamless_node_keeps_size_and_gives_tiled_preview() -> None:
     assert out.shape == (2, 16, 24, 3)
     assert mask.shape == (2, 16, 24)
     assert preview.shape == (2, 32, 48, 3)
+
+
+# ---------------------------------------------------------------- 序列帧
+def _sheet_tensors() -> tuple[torch.Tensor, torch.Tensor]:
+    from tests.test_sprite import WALK, make_sheet
+    return pil_to_tensors([make_sheet(WALK)])
+
+
+def test_sprite_sheet_node(temp_dir: pathlib.Path) -> None:
+    """切帧、检查、出预览动图；图片原样往下传，切法记进 meta。"""
+    image, mask = _sheet_tensors()
+    res = nodes.GASpriteSheet().run(image=image, mask=mask, cols=3, rows=2, anchor="bottom", fps=10, loop=True,
+                                    meta={"brief": "走路"}, background="#6a994e")
+    out_image, out_mask, meta, report = res["result"]
+    assert out_image is image and out_mask is mask
+    assert meta == {"brief": "走路", "sheet": {"cols": 3, "rows": 2, "anchor": "bottom", "loop": True, "fps": 10,
+                                               "background": "#6a994e"}}
+    assert report.startswith("6 帧，每帧 36×66") and "脚底" in report
+    (shown,) = res["ui"]["images"]
+    assert shown["type"] == "temp" and (temp_dir / shown["subfolder"] / shown["filename"]).is_file()
+    assert res["ui"]["animated"] == (True,) and res["ui"]["ga_sheet"][0]["ok"] is True
+    with pytest.raises(RuntimeError, match="anchor 只能是"):
+        nodes.GASpriteSheet().run(image=image, mask=mask, anchor="top")
+
+
+def test_save_asset_writes_sheet_sidecars(out_dir: pathlib.Path) -> None:
+    """记录里带着切法的图是序列图：旁边多存对齐后的整图和预览动图；定稿时另存帧信息；清理候选时一起删。"""
+    from comfy_nodes.nodes.save_asset import finalize_asset
+    image, mask = _sheet_tensors()
+    meta = {"brief": "走路", "sheet": {"cols": 3, "rows": 2, "anchor": "bottom", "fps": 10, "loop": True}}
+    (file,) = nodes.GASaveAsset().save(image=image, mask=mask, subfolder="q", name="walk", meta=meta)["ui"]["ga_files"]
+    folder = out_dir / "q"
+    assert sorted(f.name for f in folder.iterdir()) == [
+        "walk_00001.aligned.png", "walk_00001.json", "walk_00001.png", "walk_00001.preview.gif"]
+    sheet = json.loads((folder / "walk_00001.json").read_text())["sheet"]
+    assert sheet["frames"] == 6 and sheet["frame_size"] == [36, 66] and sheet["ok"] is True
+    assert sheet["aligned"] == "walk_00001.aligned.png" and [c["check"] for c in sheet["checks"]] == ["baseline"]
+    dest, _replaced, removed = finalize_asset(file, "q", "walk", out_dir, cleanup=True)
+    assert removed == 1 and sorted(f.name for f in folder.iterdir()) == [
+        "walk.frames.json", "walk.frames.png", "walk.json", "walk.png"]
+    info = json.loads((folder / "walk.frames.json").read_text())
+    assert (info["frames"], info["frame_width"], info["frame_height"]) == (6, 36, 66)
+    assert (info["fps"], info["loop"]) == (10, True)
+    assert dest == (folder / "walk.png").resolve()
+
+
+def test_qc_review_sheet_standard(monkeypatch: pytest.MonkeyPatch, temp_dir: pathlib.Path) -> None:
+    """序列帧标准：换一套只问"每格一帧、是不是同一个东西、有没有变化"的质检要求。"""
+    r = FakeRouter(text='{"score": 8, "issues": []}')
+    monkeypatch.setattr(common, "get_router", lambda: r)
+    nodes.GAQCReview().run(image=torch.rand(1, 8, 8, 3), meta={"brief": "走路"}, standard="序列帧")
+    nodes.GAQCReview().run(image=torch.rand(1, 8, 8, 3), meta={"brief": "走路"})
+    sheet_prompt, asset_prompt = (c[2][0].text for c in r.calls if c[0] == "chat")
+    assert "序列图" in sheet_prompt and "相邻两帧之间有没有变化" in sheet_prompt and "走路" in sheet_prompt
+    assert "序列图" not in asset_prompt
+
+
+def test_briefs_route_reports_sheet() -> None:
+    from comfy_nodes import routes
+    hit, walk = routes.briefs_items(path="@repo/examples/briefs/sprite_demo.yaml")["items"]
+    assert hit["asset_type"] == "sprite_sheet" and "共 6 个同样大的格子" in hit["brief"]
+    assert hit["sheet"] == {"cols": 3, "rows": 2, "anchor": "center", "fps": 20, "loop": False, "size": "1536x1024"}
+    assert walk["sheet"]["anchor"] == "bottom" and "参考图里的同一个人物" in walk["brief"]

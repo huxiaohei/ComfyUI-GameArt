@@ -123,7 +123,7 @@ class GAPromptExpand:
             briefs = load_briefs(Path(resolve_repo_path(briefs_path)))
             chosen = briefs.find(item)
             brief = briefs.full_brief(chosen)
-            asset_type = chosen.asset_type or briefs.asset_type or asset_type
+            asset_type = briefs.asset_type_of(chosen) or asset_type
         if not brief.strip():
             raise InputError("no_brief", (
                 "没有描述：请在 brief 里写想要什么，或者填好描述清单（briefs_path）后点 item 选一项"))

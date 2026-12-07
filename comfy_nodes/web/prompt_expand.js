@@ -3,6 +3,8 @@
 //   拿不到时（浏览器不告诉网页文件在哪）显示 "拖入:<文件名>"，清单内容记在节点里，文件改了要重新拖一次。
 // - 点 item：列出清单里的每一项。选中后把这一项的描述填进 brief、素材种类填进 asset_type，
 //   清空上一项留下的修订意见，并把下游「保存资产」的文件名改成这一项的 id。
+//   序列帧的项（清单里写了 cols / rows / frames）还会把切法填进下游的「序列帧」节点，
+//   并把「云端生图」的画布改成这种排法对应的尺寸。
 //   按住 Shift 再点，是原来的手动输入框。
 // 实际出图以 brief 里的文字为准：选完以后还可以接着改。
 import { app } from "../../scripts/app.js";
@@ -10,6 +12,9 @@ import { api } from "../../scripts/api.js";
 
 const NODE_CLASS = "GAPromptExpand";
 const SAVE_CLASS = "GASaveAsset";
+const SHEET_CLASS = "GASpriteSheet";
+const GEN_CLASS = "GACloudGenerate";
+const SHEET_KEYS = ["cols", "rows", "anchor", "fps", "loop"];
 // 要和 Python 端 prompt_expand.py 的 DROPPED_PREFIX 一致
 const DROPPED_PREFIX = "拖入:";
 
@@ -95,18 +100,22 @@ async function currentItems(node) {
   return items;
 }
 
-// 顺着连线往下游找「保存资产」；没连上时，画布上只有一个就用它。
+// 顺着连线往下游找某一种节点；没连上时，画布上只有一个就用它。
 function findSave(node) {
+  return findDown(node, SAVE_CLASS);
+}
+
+function findDown(node, wanted) {
   const seen = new Set();
   const queue = [node];
   while (queue.length) {
     const cur = queue.shift();
     if (!cur || seen.has(cur.id)) continue;
     seen.add(cur.id);
-    if (cur.comfyClass === SAVE_CLASS) return cur;
+    if (cur.comfyClass === wanted) return cur;
     for (let i = 0; i < (cur.outputs?.length ?? 0); i++) for (const next of cur.getOutputNodes?.(i) ?? []) queue.push(next);
   }
-  const all = (app.graph?._nodes ?? []).filter((n) => n.comfyClass === SAVE_CLASS);
+  const all = (app.graph?._nodes ?? []).filter((n) => n.comfyClass === wanted);
   return all.length === 1 ? all[0] : null;
 }
 
@@ -120,9 +129,32 @@ export function applyItem(node, item) {
   const renamed = save ? setWidget(save, "name", item.id) : false;
   save?.setDirtyCanvas?.(true, true);
   node.setDirtyCanvas?.(true, true);
+  if (item.sheet) {
+    const problem = applySheet(node, item.sheet);
+    toast(problem ? "warn" : "info", problem
+      ?? `已选 ${item.id}（序列帧 ${item.sheet.cols}×${item.sheet.rows}）：描述、切法和画布 ${item.sheet.size} 都已填好。`);
+    return;
+  }
   toast("info", renamed
     ? `已选 ${item.id}：描述已填进 brief，保存的文件名改成了 ${item.id}。`
     : `已选 ${item.id}：描述已填进 brief。`);
+}
+
+// 序列帧的项：把切法填进「序列帧」节点，画布填进「云端生图」。返回要提醒使用者的话，一切正常返回 null。
+export function applySheet(node, sheet) {
+  const target = findDown(node, SHEET_CLASS);
+  if (!target) return "这一项是序列帧，但画布上没有「序列帧」节点：请用 sprite_sheet 工作流来出。";
+  for (const key of SHEET_KEYS) setWidget(target, key, sheet[key]);
+  target.setDirtyCanvas?.(true, true);
+  const gen = findDown(node, GEN_CLASS);
+  const size = gen && widget(gen, "size");
+  if (!size) return null;
+  if (!(size.options?.values ?? []).includes(sheet.size)) {
+    return `切法已填好，但「云端生图」的尺寸里没有 ${sheet.size}，请手动选一个最接近的。`;
+  }
+  setWidget(gen, "size", sheet.size);
+  gen.setDirtyCanvas?.(true, true);
+  return null;
 }
 
 async function pickItem(node, event) {

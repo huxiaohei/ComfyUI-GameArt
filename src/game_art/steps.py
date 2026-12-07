@@ -107,6 +107,9 @@ ASSET_TYPES: dict[str, str] = {
     "illustration": "插画：完整构图的宣传图或活动图，铺满画面",
     "texture": "无缝贴图：从正上方垂直俯视的一整片材质（草地、土地、石板、水面等），均匀地铺满画面，"
                "没有单独的物体、没有明显的焦点和明暗方向，四边不留边框，便于首尾相接地平铺",
+    "sprite_sheet": "序列图：一张图平均分成几格，每格画同一个动作的一帧。需求里写的列数、行数、总格数和每一格画什么"
+                    "必须原样保留（这里的格数是硬性要求，照写具体数字）；每格的内容在那一格里居中、不碰格子的边，"
+                    "格子之间没有分隔线、边框、编号，各格的画风、大小、配色完全一致，背景干净",
 }
 
 
@@ -171,6 +174,9 @@ def analyze_reference(router: ChatRouter, images: list[Image.Image], *, focus: s
 
 
 DEFAULT_QC_THRESHOLD = 7.0  # 和 qc.md 的评分标准一致：7 分起才算"可用"
+# 质检按哪套标准：单张资产逐条对照风格卡；序列帧只问"每格一帧、是不是同一个东西、有没有变化、有没有多画"
+QC_STANDARDS: dict[str, str] = {"单张资产": "qc.md", "序列帧": "qc_sheet.md"}
+DEFAULT_QC_STANDARD = "单张资产"
 
 
 def _parse_issues(raw: Any) -> list[QCIssue]:
@@ -195,8 +201,10 @@ def _parse_issues(raw: Any) -> list[QCIssue]:
 
 
 def qc_score(router: ChatRouter, img: Image.Image, *, brief: str, style: StyleCard | None,
-             threshold: float = DEFAULT_QC_THRESHOLD, tag: str, profile: str = "vision") -> QCResult:
-    system = _template("qc.md").safe_substitute(brief=brief, style=_style_text(style))
+             threshold: float = DEFAULT_QC_THRESHOLD, tag: str, profile: str = "vision",
+             standard: str = DEFAULT_QC_STANDARD) -> QCResult:
+    """standard：按哪套标准查，见 QC_STANDARDS；不认识的写法按单张资产查。"""
+    system = _template(QC_STANDARDS.get(standard, "qc.md")).safe_substitute(brief=brief, style=_style_text(style))
     messages = [Message(role="system", text=system),
                 Message(role="user", text="请按要求给这张图打分。", images=[flatten_for_review(img)])]
     res, _target = router.chat(profile, messages, tag=tag, json_mode=True)

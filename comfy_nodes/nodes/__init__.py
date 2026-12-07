@@ -13,11 +13,13 @@ from .reference_analyze import GAReferenceAnalyze
 from .reference_images import GAReferenceImages
 from .remove_background import GARemoveBackground
 from .save_asset import GASaveAsset
+from .sprite_sheet import GASpriteSheet
 from .style_card import GAStyleCard
 
 _NODES: tuple[type, ...] = (
     GAStyleCard, GAReferenceImages, GAPromptExpand, GAReferenceAnalyze, GACloudGenerate, GACloudEdit,
-    GARemoveBackground, GAMakeSeamless, GAQCScore, GAQCReview, GAComposeTemplate, GASaveAsset)
+    GARemoveBackground, GAMakeSeamless, GAQCScore, GAQCReview, GAComposeTemplate, GASpriteSheet,
+    GASaveAsset)
 
 NODE_CLASS_MAPPINGS: dict[str, type] = {c.__name__: c for c in _NODES}
 
@@ -28,11 +30,12 @@ NODE_DISPLAY_NAME_MAPPINGS: dict[str, str] = {
     "GACloudEdit": "GA Cloud Edit", "GARemoveBackground": "GA Remove Background",
     "GAQCScore": "GA QC Score", "GAQCReview": "GA QC Review",
     "GAComposeTemplate": "GA Compose Template", "GAMakeSeamless": "GA Make Seamless",
-    "GASaveAsset": "GA Save Asset",
+    "GASaveAsset": "GA Save Asset", "GASpriteSheet": "GA Sprite Sheet",
 }
 
 __all__ = [
     "NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS",
     "GACloudEdit", "GACloudGenerate", "GAComposeTemplate", "GAMakeSeamless", "GAPromptExpand", "GAQCReview",
-    "GAQCScore", "GAReferenceAnalyze", "GAReferenceImages", "GARemoveBackground", "GASaveAsset", "GAStyleCard",
+    "GAQCScore", "GAReferenceAnalyze", "GAReferenceImages", "GARemoveBackground", "GASaveAsset", "GASpriteSheet",
+    "GAStyleCard",
 ]

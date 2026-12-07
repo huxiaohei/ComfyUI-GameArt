@@ -12,7 +12,7 @@ from game_art.paths import REPO_ROOT, resolve_repo_path
 
 WF_DIR = REPO_ROOT / "workflows"
 NAMES = ["text_to_asset", "text_to_asset_qc", "ref_to_asset", "style_samples", "compose_template",
-         "seamless_texture"]
+         "seamless_texture", "sprite_sheet"]
 WORKFLOW_FILES = [WF_DIR / f"{n}.json" for n in NAMES]
 BUILTINS: dict[str, Any] = {
     "LoadImage": {"required": {"image": ("STRING",)}, "returns": ("IMAGE", "MASK")},
@@ -112,6 +112,18 @@ def test_expected_structure() -> None:
     c = load_workflow(WF_DIR / "compose_template.json")
     assert c["compose"]["inputs"]["vars_json"] == '{"name": "萬"}'
     assert c["compose"]["inputs"]["art"] == ["art", 0]
+
+
+def test_sprite_sheet_structure() -> None:
+    """序列帧：在带质检的流程上，保存之前多一个「序列帧」节点；参考图不缩小，质检换标准，不查主体大小。"""
+    s = load_workflow(WF_DIR / "sprite_sheet.json")
+    assert s["sheet"]["class_type"] == "GASpriteSheet" and s["sheet"]["inputs"]["image"] == ["bg", 0]
+    assert s["sheet"]["inputs"]["mask"] == ["bg", 1] and s["sheet"]["inputs"]["meta"] == ["qc", 2]
+    assert [s["save"]["inputs"][k] for k in ("image", "mask", "meta")] == [["sheet", 0], ["sheet", 1], ["sheet", 2]]
+    assert s["ref"]["inputs"]["shrink"] is False and s["gen"]["inputs"]["transparent"] is True
+    assert s["qc"]["inputs"]["standard"] == "序列帧" and s["qc"]["inputs"]["subject_tolerance"] < 0
+    assert s["expand"]["inputs"]["asset_type"] == "sprite_sheet" and s["gen"]["inputs"]["size"] == "1536x1024"
+    assert list(s).index("bg") < list(s).index("sheet") < list(s).index("save")
 
 
 @pytest.mark.parametrize("wf", WORKFLOW_FILES, ids=NAMES)

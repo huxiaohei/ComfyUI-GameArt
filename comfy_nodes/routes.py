@@ -45,7 +45,8 @@ def style_card_text(path: str) -> str:
 
 
 def briefs_items(path: str = "", text: str = "") -> dict[str, Any]:
-    """读描述清单，返回 {"items": [{"id", "brief", "asset_type"}]}，brief 已经拼上公共文字。
+    """读描述清单，返回 {"items": [{"id", "brief", "asset_type"}]}，brief 已经拼上公共文字；
+    序列帧的项多一个 sheet（几列几行、对齐方式、帧率、是否循环、出图画布）。
     给了 text（拖进来的文件内容）就解析它，否则读 path 指向的文件。"""
     if text.strip():
         briefs = parse_briefs(text)
@@ -53,8 +54,15 @@ def briefs_items(path: str = "", text: str = "") -> dict[str, Any]:
         briefs = load_briefs(Path(resolve_repo_path(path.strip())))
     else:
         raise InputError("bad_briefs", "没有填写描述清单的文件路径")
-    return {"items": [{"id": i.id, "brief": briefs.full_brief(i), "asset_type": i.asset_type or briefs.asset_type}
-                      for i in briefs.items]}
+    items: list[dict[str, Any]] = []
+    for i in briefs.items:
+        row: dict[str, Any] = {"id": i.id, "brief": briefs.full_brief(i), "asset_type": briefs.asset_type_of(i)}
+        spec = i.sheet()
+        if spec is not None:  # 序列帧的项：页面脚本据此填「序列帧」节点和出图的画布
+            row["sheet"] = {"cols": spec.cols, "rows": spec.rows, "anchor": spec.anchor, "fps": spec.fps,
+                            "loop": spec.loop, "size": i.canvas()}
+        items.append(row)
+    return {"items": items}
 
 
 def _quoted(text: str) -> str:

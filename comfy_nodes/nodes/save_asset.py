@@ -16,7 +16,8 @@ from typing import Any
 
 import torch
 
-from game_art.assets import copy_with_record
+from game_art import sprite
+from game_art.assets import copy_with_record, read_record
 from game_art.errors import InputError
 from game_art.imaging import clean_faint_alpha
 
@@ -125,7 +126,8 @@ def save_dir(subfolder: str, output_dir: str | Path) -> Path:
 def _remove_candidates(target_dir: Path, stem: str) -> int:
     """删掉 target_dir 里这个名字的带编号候选图（<名字>_00001.png 这种）和它们的记录，返回删了几张图。
     只认本节点起的文件名，别的文件一概不碰。"""
-    numbered = re.compile(re.escape(stem) + r"_\d{5}\.(png|json)", re.IGNORECASE)
+    # 序列图的候选旁边还有对齐后的整图（.aligned.png）和预览动图（.preview.gif），一起删
+    numbered = re.compile(re.escape(stem) + r"_\d{5}(\.(png|json)|\.aligned\.png|\.preview\.gif)", re.IGNORECASE)
     removed = 0
     for f in sorted(target_dir.iterdir()):
         if f.is_file() and numbered.fullmatch(f.name):
@@ -133,7 +135,7 @@ def _remove_candidates(target_dir: Path, stem: str) -> int:
                 f.unlink()
             except OSError as e:
                 raise InputError("cleanup_failed", f"定稿已经存好，但删除候选图 {f.name} 时出错：{e}") from e
-            removed += f.suffix.lower() == ".png"
+            removed += f.suffix.lower() == ".png" and not sprite.is_sidecar(f)
     return removed
 
 
@@ -157,6 +159,9 @@ def finalize_asset(src: str, subfolder: str, name: str, output_dir: str | Path,
         raise InputError("bad_asset", f"这张图已经是定稿了：{dest}")
     replaced = dest.exists()
     _copy_to(source, side, dest)
+    spec = sprite.spec_from_record(read_record(dest))
+    if spec is not None:  # 序列图：定稿旁边另存对齐后的整图和帧信息，游戏那边读了就能播
+        sprite.export_final(dest, spec)
     removed = _remove_candidates(target_dir, dest.stem) if cleanup else 0
     return dest, replaced, removed
 
@@ -253,6 +258,9 @@ class GASaveAsset:
                 side["qc"] = per_image_qc[index]
             if clean_alpha > 0:
                 side["clean_alpha"] = clean_alpha
+            spec = sprite.spec_from_record(side)
+            if spec is not None:  # 序列图：旁边多存对齐后的整图和预览动图，检查结果记进记录
+                side["sheet"] = sprite.process(target_dir / fname, spec)
             side.update(file=fname, saved_at=datetime.now(UTC).isoformat())
             (target_dir / f"{name}_{counter:05d}.json").write_text(
                 json.dumps(side, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
