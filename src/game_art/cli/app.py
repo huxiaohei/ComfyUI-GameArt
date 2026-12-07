@@ -1,4 +1,4 @@
-"""ga 命令行入口：config check / comfy install / comfy wait / run / fix / regen / qc / final / fit / batch。
+"""ga 命令行入口：config check / comfy install / comfy wait / run / fix / regen / qc / final / slice / fit / batch。
 
 约定：stdout 只放结果（--json 时恰好一个 JSON 对象），进度与错误说明走 stderr；
 退出码见全局约束（0/2/3/4/5/6/9/130）。
@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 import typer
 from PIL import Image
 
-from game_art import assets, imaging
+from game_art import assets, imaging, sprite
 from game_art.cli import preset
 from game_art.comfy.client import ComfyClient
 from game_art.comfy.editor import to_editor_graph
@@ -320,9 +320,36 @@ def _image_row(png: Path, threshold: float | None = None) -> dict[str, Any]:
     except InputError:
         record = {}
     qc = assets.qc_of(record)
-    return {"path": str(png), "record": str(assets.record_path(png)),
-            "score": qc.get("score") if qc else None, "passed": qc.get("passed") if qc else None,
-            "threshold": threshold, "issues": assets.issues_of(record), "image_cost": record.get("cost")}
+    row = {"path": str(png), "record": str(assets.record_path(png)),
+           "score": qc.get("score") if qc else None, "passed": qc.get("passed") if qc else None,
+           "threshold": threshold, "issues": assets.issues_of(record), "image_cost": record.get("cost")}
+    sheet = _sheet_row(png, record)
+    if sheet is not None:
+        row["sheet"] = sheet
+    return row
+
+
+def _sheet_row(png: Path, record: dict[str, Any]) -> dict[str, Any] | None:
+    """序列图多报几样：对齐后的整图和预览动图在哪、每帧多大、帧检查的结果。"""
+    sheet = record.get("sheet")
+    if not isinstance(sheet, dict) or "checks" not in sheet:
+        return None
+    out = dict(sheet)
+    for key in ("aligned", "preview"):
+        if isinstance(sheet.get(key), str):
+            out[key] = str(png.with_name(sheet[key]))
+    return out
+
+
+def _print_sheet(sheet: dict[str, Any]) -> None:
+    size = sheet.get("frame_size") or ["?", "?"]
+    typer.echo(f"  序列帧：{sheet.get('cols')}×{sheet.get('rows')} 共 {sheet.get('frames')} 帧，"
+               f"每帧 {size[0]}×{size[1]}，{sheet.get('anchor')} 对齐，{sheet.get('fps')} 帧/秒，"
+               f"{'循环' if sheet.get('loop') else '只播一遍'}")
+    typer.echo(f"  对齐后的整图：{sheet.get('aligned')}")
+    typer.echo(f"  预览动图：{sheet.get('preview')}")
+    for line in sprite.report(sheet.get("checks") or []).splitlines():
+        typer.echo(f"  {line}")
 
 
 def _spent(tag: str) -> float:
@@ -343,6 +370,8 @@ def _print_rows(rows: list[dict[str, Any]], cost: float) -> None:
             level = "必须改" if i["level"] == "must" else "建议改"
             kind = "构图" if i["kind"] == "layout" else "细节"
             typer.echo(f"  {i['n']}. [{level}·{kind}] {i['text']}")
+        if r.get("sheet"):
+            _print_sheet(r["sheet"])
     typer.echo(f"本次估算花费 {cost:.4f} 美元")
 
 
@@ -565,19 +594,71 @@ def final(
     name: str | None = typer.Option(None, "--name", help=(
         "定稿名，默认是候选图去掉编号的部分（archer_lv1_00002 → archer_lv1）")),
     force: bool = typer.Option(False, "--force", help="定稿已存在时替换它（旧定稿先备份到 _final_backup/）"),
+    layout: str = typer.Option("grid", "--layout", help=(
+        "只对序列图有用：对齐后的整图怎么排。grid = 原来的几列几行，row = 排成一行")),
+    split: bool = typer.Option(False, "--split", help="只对序列图有用：另外在 <name>.frames/ 里一帧存一张 PNG"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """定稿（对应编辑器的「保存为定稿」）：把图和 .json 拷成同目录下的 <name>.png / <name>.json。候选图不删。不花钱。"""
+    """定稿（对应编辑器的「保存为定稿」）：把图和 .json 拷成同目录下的 <name>.png / <name>.json。候选图不删。不花钱。
+    序列图另存对齐后的整图 <name>.frames.png 和帧信息 <name>.frames.json（帧数、每帧宽高、对齐点、帧率、是否循环）。"""
     def body() -> None:
         png = assets.checked_asset(image)
+        spec = sprite.spec_from_record(assets.read_record(png))
+        if spec is None and (split or layout != "grid"):
+            raise InputError("not_a_sheet", f"--layout 和 --split 只对序列图有用，这张图的记录里没有 sheet：{png}")
+        if layout not in ("grid", "row"):
+            raise InputError("bad_option", f"--layout 只能是 grid 或 row：{layout!r}")
         dest, backup = assets.finalize(png, name or assets.base_name(png), force=force)
+        exported = sprite.export_final(dest, spec, layout=layout, split=split) if spec is not None else {}
         if as_json:
             _emit_json({"ok": True, "path": str(dest), "record": str(assets.record_path(dest)), "from": str(png),
-                        "backup": str(backup) if backup else None, "cost": 0.0})
+                        "backup": str(backup) if backup else None, "cost": 0.0, **exported})
         else:
             typer.echo(str(dest))
+            for path in exported.values():
+                typer.echo(str(path))
             if backup:
                 _err(f"旧定稿已备份到 {backup}")
+
+    _guarded(as_json, body)
+
+
+# ---------------------------------------------------------------- slice
+@app.command("slice")
+def slice_(
+    image: Path = typer.Argument(..., help="序列图（.png）。旁边有 .json 记录时沿用里面记的切法，结果也写回去"),
+    cols: int | None = typer.Option(None, "--cols", help="横着排了几列；不写就用记录里的"),
+    rows: int | None = typer.Option(None, "--rows", help="竖着排了几行；不写就用记录里的"),
+    anchor: str | None = typer.Option(None, "--anchor", help="center 按主体中心对齐 / bottom 按脚底对齐"),
+    fps: int | None = typer.Option(None, "--fps", help="预览和导出用的帧率"),
+    loop: bool | None = typer.Option(None, "--loop/--once", help="是不是循环动作"),
+    background: str | None = typer.Option(None, "--bg", help="预览动图的底色，如 #6a994e"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """重新切帧：把一张序列图按格子切开、对齐、检查，在旁边写对齐后的整图和预览动图。本机处理，不调模型、不花钱。"""
+    def body() -> None:
+        png = image.expanduser().resolve()
+        if png.suffix.lower() != ".png" or not png.is_file() or sprite.is_sidecar(png):
+            raise InputError("bad_asset", f"找不到这张序列图（要写原图 .png 的路径，不是 .aligned.png）：{png}")
+        has_record = assets.record_path(png).is_file()
+        record = assets.read_record(png) if has_record else {}
+        kept = record.get("sheet")
+        old: dict[str, Any] = kept if isinstance(kept, dict) else {}
+        given = {"cols": cols, "rows": rows, "anchor": anchor, "fps": fps, "loop": loop, "background": background}
+        values = {**{k: old[k] for k in given if k in old}, **{k: v for k, v in given.items() if v is not None}}
+        if "cols" not in values or "rows" not in values:
+            raise InputError("no_sheet_layout", (
+                "不知道这张图排了几列几行：记录里没有，请用 --cols 和 --rows 写上"))
+        sheet = sprite.process(png, sprite.make_spec(**values))
+        if has_record:
+            record["sheet"] = sheet
+            assets.write_record(png, record)
+        row = _sheet_row(png, {"sheet": sheet}) or {}
+        if as_json:
+            _emit_json({"ok": True, "path": str(png), "sheet": row, "cost": 0.0})
+        else:
+            typer.echo(str(png))
+            _print_sheet(row)
 
     _guarded(as_json, body)
 
@@ -591,7 +672,9 @@ def _fit_targets(paths: list[Path]) -> list[Path]:
     out: list[Path] = []
     for p in paths:
         if p.is_dir():
-            out += sorted(f for f in p.iterdir() if f.suffix.lower() == ".png" and f.is_file())
+            # 序列图切帧时生成的附带文件（.aligned.png / .frames.png）不是独立的资产，不碰
+            out += sorted(f for f in p.iterdir()
+                          if f.suffix.lower() == ".png" and f.is_file() and not sprite.is_sidecar(f))
         elif p.is_file():
             out.append(p)
         else:
@@ -607,6 +690,10 @@ def fit_file(path: Path, ratio: float, tolerance: float, backup: bool, dry_run: 
     row: dict[str, Any] = {"file": str(path), "before": before, "after": before, "action": "skip"}
     if before is None:
         row["reason"] = "没有透明底，量不出主体"
+        return row
+    side = path.with_suffix(".json")
+    if side.is_file() and sprite.spec_from_record(assets.read_record(path)) is not None:
+        row["reason"] = "这是序列图，各帧由切帧时对齐，不调整整张图的主体大小"
         return row
     goal = imaging.subject_target(img, ratio) or ratio
     if abs(before - goal) <= tolerance:

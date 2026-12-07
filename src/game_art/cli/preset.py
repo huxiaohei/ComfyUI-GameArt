@@ -6,6 +6,7 @@
 | 命令      | 编辑器里的操作       | 改了哪些输入 |
 |-----------|----------------------|--------------|
 | run --item| 在 item 里选一项     | expand.item / brief / asset_type、清空 feedback、save.name |
+|           | （序列帧的项）       | 另外填 sheet.cols / rows / anchor / fps / loop 和 gen.size |
 | fix       | 修这张               | qc.fix = {"file": 候选图完整路径, "notes", "issues"} |
 | regen     | 采纳并重新生成       | expand.brief / item、expand.feedback 追加选中的问题 |
 | qc        | 质检这张             | qc.fix = {"file": 图的完整路径, "qc": true} |
@@ -19,7 +20,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from game_art import assets
+from game_art import assets, sprite
 from game_art.briefs import load_briefs
 from game_art.comfy.editor import from_editor_graph, is_editor_graph
 from game_art.comfy.workflow import load_workflow, resolve_repo_values
@@ -28,6 +29,8 @@ from game_art.paths import resolve_repo_path
 from game_art.steps import feedback_lines
 
 EXPAND, QC, SAVE = "expand", "qc", "save"
+SHEET, GEN = "sheet", "gen"
+SHEET_KEYS = ("cols", "rows", "anchor", "fps", "loop")
 FIX_LEVELS = ("high", "medium", "low", "跟随配置")
 FIDELITY_LEVELS = ("high", "low", "跟随配置")
 
@@ -65,11 +68,35 @@ def apply_item(wf: dict[str, Any], item: str) -> None:
     briefs = load_briefs(Path(resolve_repo_path(briefs_path)).expanduser())
     chosen = briefs.find(item)
     expand.update(item=chosen.id, brief=briefs.full_brief(chosen), feedback="")
-    asset_type = chosen.asset_type or briefs.asset_type
+    asset_type = briefs.asset_type_of(chosen)
     if asset_type:
         expand["asset_type"] = asset_type
     if SAVE in wf:
         wf[SAVE]["inputs"]["name"] = chosen.id
+    spec = chosen.sheet()
+    if spec is not None:
+        # 序列帧的项：切法填进「序列帧」节点，画布按排法自动定
+        apply_sheet(wf, spec)
+        if GEN in wf and "size" in wf[GEN]["inputs"]:
+            wf[GEN]["inputs"]["size"] = chosen.canvas()
+
+
+def apply_sheet(wf: dict[str, Any], spec: sprite.SheetSpec) -> None:
+    """把切法（几列几行、对齐方式、帧率、是否循环）填进「序列帧」节点；预览底色沿用预设里的。"""
+    if SHEET not in wf:
+        raise InputError("preset_node_missing", (
+            "这一项是序列帧，但预设工作流里没有 sheet 节点（序列帧）。序列帧的预设要由 sprite_sheet 生成"),
+            {"available": list(wf)})
+    wf[SHEET]["inputs"].update({k: getattr(spec, k) for k in SHEET_KEYS})
+
+
+def _sheet_from_record(wf: dict[str, Any], record: dict[str, Any]) -> None:
+    """修图、补质检时预设里存的切法可能是别的项的：按这张图自己记录里的切法来。"""
+    spec = sprite.spec_from_record(record)
+    if spec is not None and SHEET in wf:
+        wf[SHEET]["inputs"].update({k: getattr(spec, k) for k in SHEET_KEYS})
+        if GEN in wf and "size" in wf[GEN]["inputs"] and isinstance(record.get("size"), str):
+            wf[GEN]["inputs"]["size"] = record["size"]  # 整张重出时画布和原来那张一样
 
 
 def _save_next_to(wf: dict[str, Any], png: Path) -> None:
@@ -121,6 +148,7 @@ def prepare_fix(wf: dict[str, Any], png: Path, record: dict[str, Any], issues: l
         _choice("--fidelity", fidelity, FIDELITY_LEVELS)
         qc["fix_fidelity"] = fidelity
     _save_next_to(wf, png)
+    _sheet_from_record(wf, record)
     return prune_to(wf, SAVE)
 
 
@@ -141,6 +169,7 @@ def prepare_regen(wf: dict[str, Any], png: Path, record: dict[str, Any], issues:
     """「采纳并重新生成」：用这张图的描述，带上累积的修订意见整张重出。"""
     wf = copy.deepcopy(wf)
     expand = node(wf, EXPAND, "提示词扩写")
+    _sheet_from_record(wf, record)
     item = str(record.get("item") or "").strip()
     if item and str(expand.get("briefs_path") or "").strip():
         apply_item(wf, item)  # 素材种类等跟着清单走
