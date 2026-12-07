@@ -127,7 +127,8 @@ class GACloudGenerate:
 | `GAQCScore` | `qc_score` | `steps.py`，模板在 `prompts/qc.md` |
 | `GAQCReview` | `qc_score`、`common_issues`；修图时 `fix_instruction`、`router.edit` | `steps.py`，模板在 `prompts/qc.md`、`prompts/common_issues.md`；节点上的面板在 `comfy_nodes/web/qc_review.js` |
 | `GAComposeTemplate` | `compose` | `compose.py` |
-| `GASaveAsset` | 直接写 PNG 和 `.json`；`clean_faint_alpha`；定稿和另存是 `finalize_asset`、`copy_asset` | 写文件的逻辑在节点里，清理在 `imaging.py`，复制图和记录的 `copy_with_record` 在 `assets.py`（和 `ga final` 共用） |
+| `GASpriteSheet` | `slice_sheet`、`check_frames`、`save_preview`（本机处理，不调模型） | `sprite.py` |
+| `GASaveAsset` | 直接写 PNG 和 `.json`；`clean_faint_alpha`；记录里有 `sheet` 时调 `sprite.process` 写对齐图和动图；定稿和另存是 `finalize_asset`、`copy_asset`，序列图定稿时调 `sprite.export_final` | 写文件的逻辑在节点里，清理在 `imaging.py`，复制图和记录的 `copy_with_record` 在 `assets.py`（和 `ga final` 共用） |
 
 节点之间传六种数据：`STRING`、`IMAGE`、`MASK`、`GA_STYLE`（风格卡对象）、`GA_REFS`（参考图列表，每张保留原始尺寸）、`GA_META`（随图流转的元数据字典）。ComfyUI 的 `IMAGE` 不带透明度，所以透明度单独放在 `MASK` 里并排传，约定 `mask = 1 - alpha`；少接一根 `mask` 线，透明背景就丢了。转换代码在 `comfy_nodes/tensors.py`。
 
@@ -168,6 +169,17 @@ ComfyUI 的图不能成环，节点之间也只能顺着连线传数据。凡是
 - **拖入的文件**：拿不到完整路径时，控件里写 `拖入:<文件名>`（Python 和 JS 两边的 `DROPPED_PREFIX` 要一致），内容存在编辑框或 `node.properties` 里。
 - **节点上的自定义面板**用 `node.addDOMWidget`，并设 `serialize: false`，不占 `widgets_values` 的位置，也不随任务发给后台。面板的宽度要自己卡住：编辑器给面板的宽度取的是 `node.width`，在新版前端里它是"节点大小和内容量出来的大小里较大的那个"，节点被拖窄后会比画出来的节点宽，内容冲出右边。`qc_review.js` 在 `onDraw` 里把面板的 `max-width` 设成 `node.size[0]` 减去两侧边距。
 
+**序列帧（sprite sheet）**（2026-12 应《三国守御录》美术的需求加的）。一张图里排多帧，出图走的还是「扩写 → 生图 → 质检 → 去背景 → 保存」那条线，只在保存前多一个「序列帧」节点；不做逐帧出图、补帧、骨骼。
+
+- **切法从哪来、怎么流到各处**：清单里序列帧的项（`BriefItem` 的 `cols` / `rows` / `anchor` / `loop` / `fps` / `frames` / `same_as_ref`）在 `parse_briefs` 里就校验（`_check_sheet`：三个字段写全、`frames` 条数等于格数、排法在 `sprite.LAYOUTS` 里），所以报错在提交之前。`BriefList.full_brief` 用 `sprite.sheet_brief` 把固定那段话拼进描述，下游的扩写、记录、`regen` 都只认这段完整的 `brief`；没写 `asset_type` 时是 `sprite_sheet`（`steps.ASSET_TYPES` 里那条让扩写模型原样保留格数）。选 item 时，命令行的 `preset.apply_item` 和页面的 `prompt_expand.js`（`applySheet`，数据来自 `/game_art/briefs` 每项的 `sheet`）做同一件事：把切法填进 `sheet` 节点（`GASpriteSheet`）的控件，把 `gen.size` 改成 `canvas_for` 给的画布。预览底色 `background` 是项目在预设里配的，选 item 不动它。
+- **节点只管显示，写文件在保存节点**：`GASpriteSheet` 把图原样往下传，只在 meta 里加 `sheet`（切法），自己算一遍切帧和检查用来在节点上播动图（`ui.images` + `animated`，GIF 存在临时目录 `game_art_sheet/`）和出 `report`。`GASaveAsset` 看到 meta 里有 `sheet`，存完 PNG 后调 `sprite.process` 对**存下来的那张图**再算一遍，在旁边写 `<名>_00001.aligned.png`、`<名>_00001.preview.gif`，把帧大小、对齐点、检查结果写进 `.json` 的 `sheet`。这样 `ga slice`、`ga final` 和节点用的是同一个函数、同一份记录；`fix`、`regen` 的新图经过同一条下游，自然会重新切。
+- **对齐**（`slice_sheet`）：等分切格 → 每格量"有东西"的外框（透明度 > `SOLID_ALPHA`，100）→ 把整格平移到让对齐点重合（`center` 是外框中心，`bottom` 是外框底边中点）→ 所有帧同样大，取最大那帧加边。只平移不缩放，所以不存在预乘透明度的问题；切之前 `clear_hidden` 把全透明像素的颜色清零（模型出的透明底图那里可能藏着光雾）。不把人缩放到和参考图一样高，那是引擎的事。
+- **帧检查**（`check_frames`，结果是 `{"check", "level", "text", "frames"}` 的列表）：`count` 空格子、`bleed` 分界线两侧紧挨着都有东西（`must`）；`bottom` 对齐时 `size` 某帧高度离中位数超过 15%（`warn`，倒地的动作会正常触发，只是提醒）、`baseline` 各帧脚底在格子里差多少（`info`）。`ok` 只看有没有 `must`。
+- **质检**：`GAQCReview` 的 `standard` 选「序列帧」时 `qc_score` 换用 `prompts/qc_sheet.md`；格数、每格画什么、是不是循环都从 `brief` 里读，节点不用另外知道切法。工作流里 `subject_tolerance=-1`（不查整张图的主体大小），「参考图」的 `shrink` 关。`ga fit` 跳过序列图和它的附带文件。
+- **定稿**（`export_final`）：`ga final` 和编辑器的「保存为定稿」（`finalize_asset`）都在定稿旁边写 `<名>.frames.png` 和 `<名>.frames.json`；`--layout row`、`--split` 只有命令行有。勾了「定稿后删除候选图」时，候选的 `.aligned.png` 和 `.preview.gif` 一起删。
+- **修图、重出时的切法**：预设里存的切法可能是上次选的另一项的，`preset._sheet_from_record` 按这张图自己 `.json` 里的 `sheet` 填（`regen` 时连画布一起）；记录里有 `item` 时 `apply_item` 再按清单覆盖一次。
+- **模型表现**（需求方实测 6 张）：4、6、8 帧都能一次画对格子数，同一张图里各帧的人物和画风一致；炸开、走路、死亡画得出变化；**烧着的火这类循环晃动的东西画不好**，6 帧几乎一样。
+
 页面脚本里的纯函数（如 `buildState`、`selectedLines`、`mergeFeedback`、`menuLabel`）都 `export` 出来了，改动后可以在浏览器里用假的 `app` / `api` 模块加载脚本做验证。
 
 **想改 X，该动哪里**
@@ -181,7 +193,8 @@ ComfyUI 的图不能成环，节点之间也只能顺着连线传数据。凡是
 | 新增节点 | 在 `comfy_nodes/nodes/` 新建一个文件写节点类（公共输入定义和辅助函数在 `comfy_nodes/common.py`），再到 `comfy_nodes/nodes/__init__.py` 里登记 |
 | 改风格卡的字段 | `style.py` 的 `StyleCard` |
 | 改描述清单的字段 | `briefs.py` 的 `BriefList` / `BriefItem`；接口在 `routes.py` 的 `briefs_items` |
-| 调整质检的标准和问题的写法 | `src/game_art/prompts/qc.md`；共性问题的归并在 `prompts/common_issues.md` |
+| 调整序列帧的画布、切法、检查的阈值 | `sprite.py` 的 `LAYOUTS`、`SOLID_ALPHA`、`SIZE_JUMP`；拼提示词的固定那段话在 `sheet_brief` |
+| 调整质检的标准和问题的写法 | `src/game_art/prompts/qc.md`（序列帧是 `qc_sheet.md`）；共性问题的归并在 `prompts/common_issues.md` |
 | 改合成版式 | `examples/layouts/` 下的 YAML，不用改代码 |
 
 改了 `comfy_nodes/` 或核心库的 Python 代码后要重启 ComfyUI；只改配置时刷新页面即可。
@@ -220,10 +233,12 @@ ComfyUI 的图不能成环，节点之间也只能顺着连线传数据。凡是
 | 风格样张 | `ga run workflows/style_samples.json --set expand.brief=<描述>` |
 | 无缝贴图 | `ga run workflows/seamless_texture.json --set expand.brief=<描述>`（出图时 `transparent=false`，再过 `GAMakeSeamless`） |
 | 模板合成 | `ga run workflows/compose_template.json --set 'art.image=@upload{<图>}' --set 'compose.vars_json={"name":"萬"}'`（先按 `examples/fonts/README.md` 下载示例字体） |
+| 序列帧 | `ga run workflows/sprite_sheet.json --item hit_arrow`（清单默认是示例那份，换清单加 `--set expand.briefs_path=<清单>`）（单位的动作加 `--set ref.paths=<定稿图>`） |
+| 重新切帧 | `ga slice <序列图> [--cols N --rows N --anchor center\|bottom --fps N --loop/--once --bg 颜色]`（本机处理，不花钱；不写的沿用 `.json` 里的） |
 | 只看补丁后的工作流 | `ga run <工作流> --set ... --dry-run`（不联网、不花钱） |
 | 按项目预设出一张 | `ga run --preset <预设.json> --item <id> [--max-cost 美元]` |
 | 修这张 / 采纳并重新生成 | `ga fix <候选图> --issue N --note 文字`、`ga regen <候选图> --issue N [--reset]` |
-| 质检这张 / 定稿 | `ga qc <图>`、`ga final <候选图> [--name 名字] [--force]` |
+| 质检这张 / 定稿 | `ga qc <图>`、`ga final <候选图> [--name 名字] [--force]`（序列图另有 `--layout grid\|row`、`--split`） |
 | 批量开始 | `ga batch start <清单.yaml> [--out D]` |
 | 批次状态 | `ga batch status <批次目录>` |
 | 挑图 | `ga batch select <批次目录> 1 3 5` 或 `--item warrior=1,2 --item granary=3` |
@@ -315,6 +330,8 @@ generate ──▶ qc ──▶ route ──┐ 还有没处理完的项：回�
 | "给我一座粮仓" | `ga run workflows/text_to_asset.json --set expand.brief=<描述> --set gen.n=1 --json` |
 | 给了一张图，"做同风格的灯笼" | `ga run workflows/ref_to_asset.json --set ref.paths=<绝对路径> --set expand.brief=<描述> --json` |
 | "先看看风格" | `ga run workflows/style_samples.json --set expand.brief=<描述> --json` |
+| "做一个 6 帧的命中特效 / 走路动作" | 在描述清单里加一项序列帧（`cols`、`rows`、`anchor`、`loop`、`fps`、`frames`，格式见 `examples/briefs/sprite_demo.yaml`），**先给用户确认**，再用 `sprite_sheet` 的预设 `ga run --preset … --item …`；把预览动图路径和帧检查结果告诉用户。烧着的火这类一直晃动的不适合，直接说明 |
+| "这张序列图换成按脚底对齐 / 帧率改 8" | `ga slice <图> --anchor bottom --fps 8 --json`（不花钱） |
 | "把这张图做成牌面，字写'萬'" | `ga run workflows/compose_template.json --set 'art.image=@upload{<路径>}' --set 'compose.vars_json={"name":"萬"}' --json` |
 | "用 tower 预设出 archer_lv1" | `ga run --preset <项目>/art/common/workflows/tower.json --item archer_lv1 --json`，把图和带序号的问题列给用户 |
 | "修第 2、4 条，旗子改草黄" | `ga fix <候选图> --issue 2 --issue 4 --note "旗子改成草黄色" --json`；构图类问题改用 `ga regen` |
@@ -355,4 +372,5 @@ generate ──▶ qc ──▶ route ──┐ 还有没处理完的项：回�
 - **费用是估算**：按配置里的单价计算，没写单价的模型记为 0。以服务商账单为准。
 - **预算核算要求 ComfyUI 和命令行共用同一份配置**（同一个 `data_dir`），否则账本会分叉。
 - **模板合成的文字需要自备字体**：字体文件不随仓库分发。示例版式引用的思源宋体要先按 `examples/fonts/README.md` 下载，否则会报"字体文件不存在"。`font: default` 是 Pillow 自带字体，没有中文字形。
+- **序列帧不适合循环晃动的东西**（烧着的火、飘动的旗）：模型画出来的几帧几乎一样。序列图每格只有约 512 像素，细节比单张图少。只支持 2×2、3×2、4×2、2×3 四种排法。预览动图是 GIF，只有 256 色、时间精确到百分之一秒，只用来看动作，不是成品。
 - **本机模型只能用于文字类节点。**

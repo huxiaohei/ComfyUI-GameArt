@@ -76,6 +76,7 @@
 | `style_samples` | 定画风用：一次出 4 张样张 |
 | `seamless_texture` | 做能平铺的地面、路面贴图：描述 → 出图 → 处理成无缝 → 保存，并给一张铺开的预览看接缝 |
 | `compose_template` | 把素材图和文字按版式合成一张成品（牌面、徽章等带字的图） |
+| `sprite_sheet` | 序列帧：一张图里排好几帧的短动作（命中特效、走路、死亡）→ 出图 → 质检 → 切帧对齐 → 预览动图 → 保存 |
 
 以 `text_to_asset_qc` 为例，从左到右有这几个节点，按顺序设置：
 
@@ -176,6 +177,33 @@ items:
 - **「另存选中的图…」**：要存到别的文件夹时用。在节点的预览里点一下要的那张，再点这个按钮，选一个文件夹，图片和它的 `.json` 记录会复制过去，文件名就是 `name`（如 `guanyu.png`，不带编号）。那里已有同名文件时不覆盖，自动存成 `guanyu_2.png`。窗口会停在上次另存的位置。
 - `clean_alpha`（0–255，默认 0）：去掉模型画在主体脚下的淡阴影和抠图留下的雾边，一般用 64–128。薄纱、烟雾这类本来就该半透明的素材保持 0。
 
+### 序列帧：一张图里排好几帧
+
+命中、炸开这类一闪而过的特效，和走路、死亡这类短动作，用 `sprite_sheet`：一次出一张排好几帧的图，费用和出一张图一样，程序在本机把它切开、对齐、拼成动图给你看。
+
+1. **在描述清单里写这个动作。** 比普通的项多几个字段，"画面平均分成几格、从左到右从上到下、格子之间没有分隔线"这段固定的话不用自己写：
+
+   ```yaml
+   - id: hit_arrow
+     cols: 3            # 排几列几行：支持 2×2、3×2、4×2、2×3，画布按排法自动选
+     rows: 2
+     anchor: center     # center 按主体中心对齐（特效）；bottom 按脚底对齐（站在地上的单位）
+     loop: false        # 是不是循环动作
+     fps: 20            # 预览和导出用的帧率
+     brief: 箭射中目标时的一下打击火花，亮黄白色。
+     frames:            # 每一帧画什么，一帧一句，条数必须等于 cols × rows
+       - 一个小小的白色亮点
+       - 炸开成一个四角的星形火花，最大
+       # ……共 6 条
+   ```
+
+   单位的动作再加一行 `same_as_ref: true`，并把这个单位的定稿图填进「参考图」节点，画出来的就是同一个人。这个工作流里参考图不缩小，免得人物细节丢掉。
+2. **点 `item` 选这一项。**「序列帧」节点的列数、行数、对齐方式、帧率和「云端生图」的画布都会自动填好。`frames` 条数不对、排法不支持时，选的时候就报错，不会花钱。
+3. **运行。**「序列帧」节点上直接播对齐后的动图（底色在 `background` 里改，比如换成草地的绿色），`report` 输出口是帧检查的结果：有没有少帧、有没有画过格子的边界；`bottom` 对齐时还查各帧的个头是不是差不多。质检这一步只看"每格一帧、各帧是不是同一个东西、相邻两帧有没有变化、有没有多画分隔线和文字"，不查单帧的细节。
+4. **保存和定稿。** 候选图旁边多两个文件：`<名>_00001.aligned.png`（对齐后的整图，各帧等大）和 `<名>_00001.preview.gif`（预览动图）。「保存为定稿」时另存 `<名>.frames.png` 和 `<名>.frames.json`（帧数、每帧宽高、对齐点、帧率、是否循环），游戏那边读它就能播。
+
+不适合用序列帧的：烧着的火这类一直晃动的东西，模型画出来的几帧几乎一样。另外序列图每格只有约 512 像素，细节比单张图少。示例清单是 `examples/briefs/sprite_demo.yaml`。
+
 ### 带字的图：模板合成
 
 图上需要文字或精确图案（牌面、徽章、按钮）时，不要让模型画字，用 `compose_template`：先出不带字的素材图，再按版式文件把底框、图案、文字拼起来。版式示例是 `examples/layouts/demo_tile.yaml`，字体要先按 `examples/fonts/README.md` 下载。
@@ -221,6 +249,8 @@ Gemini 图片模型不支持透明背景，需要透明底时接「去背景」�
 | 统一一批图的主体大小 | `ga fit <文件夹或图片> [--ratio 0.7]`：本机处理、不花钱；先加 `--dry-run` 看会改哪些。改之前原图备份在同目录的 `_fit_backup/` |
 | 无缝贴图 | `ga run workflows/seamless_texture.json --set expand.brief=<描述>` |
 | 模板合成 | `ga run workflows/compose_template.json --set 'art.image=@upload{<图>}' --set 'compose.vars_json={"name":"萬"}'` |
+| 序列帧 | `ga run workflows/sprite_sheet.json --item hit_arrow`（清单默认是示例那份，换清单加 `--set expand.briefs_path=<清单.yaml>`）；单位的动作加 `--set ref.paths=<定稿图>` |
+| 重新切帧、出预览动图 | `ga slice <序列图.png> [--cols 3 --rows 2 --anchor bottom --fps 12 --loop --bg '#6a994e']`：本机处理、不花钱 |
 | 按项目预设出一张 | `ga run --preset <预设.json> --item <id>`，修图和定稿见下文 |
 | 只看参数，不出图 | 在 `ga run` 后面加 `--dry-run`（不提交、不花钱；用 `--preset` 时要读 ComfyUI 的节点定义） |
 
@@ -248,6 +278,8 @@ ga final <候选图.png> --name archer_lv1                                   # �
 - **用的是哪个预设**：`ga run --preset` 出的图，`.json` 里记着 `preset`，之后 `fix`、`regen`、`qc` 不用再写。在编辑器里出的图没有这一项，要加 `--preset <预设.json>`。
 - **费用**：这几条命令都支持 `--json`（输出新图路径、质检分数、是否及格、带序号的问题列表、这次花了多少钱）和 `--max-cost <美元>`（按配置估算，超过就不提交，退出码 9）；加 `--dry-run` 只看要提交的内容和估算费用。修一张大约是改图一张加两次看图的钱。配置里没给文字、看图模型写单价时，它们记为 0，报出来的花费和估算都会偏低（质检每次约 1 美分），要算准就在 `pricing` 里补上。
 
+- **序列帧**：预设由 `sprite_sheet` 生成时，这几条命令照常用，输出里多一段 `sheet`（对齐后的整图和预览动图的路径、每帧大小、帧检查结果）。`fix`、`regen` 出的新图会重新切帧；想换对齐方式或帧率、或者手动改过图，用 `ga slice <图>` 重切，不写的参数沿用 `.json` 里记的。`ga final` 另存 `<name>.frames.png` 和 `<name>.frames.json`，加 `--layout row` 排成一行，加 `--split` 再在 `<name>.frames/` 里一帧存一张。
+
 这几条命令需要 ComfyUI 开着，而且节点是最新的（更新本仓库后重启 ComfyUI）。批量出图、自动挑图、自动定稿不在这里做，每张图都要有人看过。
 
 ### 批量
@@ -273,6 +305,7 @@ ga batch resume <批次目录> --budget 5            # 中断或超预算后继�
 | `config/config.example.yaml` | 配置示例，每项有注释 | 复制成 `~/.game_art/config.yaml` |
 | `examples/style_cards/sanguo_chibi.yaml` | 风格卡 | 「风格卡」节点 |
 | `examples/briefs/demo.yaml` | 描述清单 | 「提示词扩写」节点的 `briefs_path` |
+| `examples/briefs/sprite_demo.yaml` | 序列帧的描述清单（一个特效、一个单位的走路） | `sprite_sheet` 工作流里「提示词扩写」节点的 `briefs_path` |
 | `examples/refs/*.png` | 五张标准风格图 | 「参考图」节点 |
 | `examples/layouts/demo_tile.yaml` | 合成版式 | 「模板合成」节点 |
 | `examples/manifests/smoke.yaml` | 批量清单 | `ga batch start` |
