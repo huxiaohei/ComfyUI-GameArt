@@ -1169,7 +1169,11 @@ def test_save_asset_writes_sheet_sidecars(out_dir: pathlib.Path) -> None:
     from comfy_nodes.nodes.save_asset import finalize_asset
     image, mask = _sheet_tensors()
     meta = {"brief": "走路", "sheet": {"cols": 3, "rows": 2, "anchor": "bottom", "fps": 10, "loop": True}}
-    (file,) = nodes.GASaveAsset().save(image=image, mask=mask, subfolder="q", name="walk", meta=meta)["ui"]["ga_files"]
+    res = nodes.GASaveAsset().save(image=image, mask=mask, subfolder="q", name="walk", meta=meta)
+    (file,) = res["ui"]["ga_files"]
+    # 节点上直接播预览动图；ga_files 里仍是原图，定稿和另存用它
+    assert res["ui"]["images"] == [{"filename": "walk_00001.preview.gif", "subfolder": "q", "type": "output"}]
+    assert res["ui"]["animated"] == (True,) and file.endswith("walk_00001.png")
     folder = out_dir / "q"
     assert sorted(f.name for f in folder.iterdir()) == [
         "walk_00001.aligned.png", "walk_00001.json", "walk_00001.png", "walk_00001.preview.gif"]
@@ -1202,3 +1206,19 @@ def test_briefs_route_reports_sheet() -> None:
     assert hit["asset_type"] == "sprite_sheet" and "共 6 个同样大的格子" in hit["brief"]
     assert hit["sheet"] == {"cols": 3, "rows": 2, "anchor": "center", "fps": 20, "loop": False, "size": "1536x1024"}
     assert walk["sheet"]["anchor"] == "bottom" and "参考图里的同一个人物" in walk["brief"]
+
+
+def test_save_asset_sheet_preview_outside_output_dir(out_dir: pathlib.Path, tmp_path: pathlib.Path,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """存到输出目录以外时，动图另放一份到临时目录给编辑器播。普通的图不带 animated。"""
+    temp_dir = tmp_path / "temp"
+    monkeypatch.setattr(sys.modules["folder_paths"], "get_temp_directory", lambda: str(temp_dir), raising=False)
+    image, mask = _sheet_tensors()
+    meta = {"sheet": {"cols": 3, "rows": 2, "anchor": "bottom"}}
+    res = nodes.GASaveAsset().save(image=image, mask=mask, subfolder=str(tmp_path / "art"), name="walk", meta=meta)
+    (shown,) = res["ui"]["images"]
+    assert shown["type"] == "temp" and shown["filename"].endswith("_walk_00001.preview.gif")
+    assert (temp_dir / shown["subfolder"] / shown["filename"]).is_file()
+    assert (tmp_path / "art" / "walk_00001.preview.gif").is_file()
+    plain = nodes.GASaveAsset().save(image=image, mask=mask, subfolder="q", name="plain", meta={})
+    assert "animated" not in plain["ui"] and plain["ui"]["images"][0]["filename"] == "plain_00001.png"

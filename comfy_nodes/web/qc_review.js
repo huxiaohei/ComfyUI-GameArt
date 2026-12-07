@@ -246,6 +246,8 @@ function showInSave(node, result) {
   const save = findSave(node);
   if (!save || !result?.saved?.image) return false;
   const output = { images: [result.saved.image], ga_files: [result.saved.file] };
+  // 序列图存下来的预览是动图：告诉编辑器让它动起来
+  if (/\.gif$/i.test(String(result.saved.image?.filename ?? ""))) output.animated = [true];
   save.properties = save.properties ?? {};
   save.properties.ga_files = output.ga_files;
   try {

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -243,6 +244,7 @@ class GASaveAsset:
         saved: list[dict[str, str]] = []
         files: list[str] = []  # 每张图在硬盘上的完整路径，和 saved 一一对应，「另存选中的图」用它找原文件
         counter = 1
+        animated = False
         # 上游「质检结果」给的是整批的质检列表：每张图的记录里只留它自己那一条
         qc_list = (meta or {}).get("qc")
         per_image_qc = qc_list if isinstance(qc_list, list) and len(qc_list) == len(pils) else None
@@ -259,12 +261,22 @@ class GASaveAsset:
             if clean_alpha > 0:
                 side["clean_alpha"] = clean_alpha
             spec = sprite.spec_from_record(side)
+            motion: Path | None = None
             if spec is not None:  # 序列图：旁边多存对齐后的整图和预览动图，检查结果记进记录
                 side["sheet"] = sprite.process(target_dir / fname, spec)
+                motion = target_dir / side["sheet"]["preview"]
+                animated = True
             side.update(file=fname, saved_at=datetime.now(UTC).isoformat())
             (target_dir / f"{name}_{counter:05d}.json").write_text(
                 json.dumps(side, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-            if preview_dir is None:
+            # 序列图在节点上直接播预览动图，而不是显示排着好几帧的静态图；「保存为定稿」「另存」按顺序对应的仍是原图
+            if motion is not None and preview_dir is None:
+                saved.append({"filename": motion.name, "subfolder": sub, "type": "output"})
+            elif motion is not None and preview_dir is not None:
+                shown = f"{uuid.uuid4().hex[:8]}_{motion.name}"
+                shutil.copyfile(motion, preview_dir / shown)
+                saved.append({"filename": shown, "subfolder": sub, "type": "temp"})
+            elif preview_dir is None:
                 saved.append({"filename": fname, "subfolder": sub, "type": "output"})
             else:
                 # 文件名加随机前缀：同名图片重复生成时，编辑器不会显示成缓存里的旧图
@@ -272,4 +284,7 @@ class GASaveAsset:
                 im.save(preview_dir / shown, format="PNG")
                 saved.append({"filename": shown, "subfolder": sub, "type": "temp"})
             counter += 1
-        return {"ui": {"images": saved, "ga_files": files}}
+        ui: dict[str, Any] = {"images": saved, "ga_files": files}
+        if animated:
+            ui["animated"] = (True,)  # 告诉编辑器这是动图，要让它动起来
+        return {"ui": ui}
