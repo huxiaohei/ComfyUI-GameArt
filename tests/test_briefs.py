@@ -52,3 +52,46 @@ def test_load_briefs_file_errors(tmp_path: Path) -> None:
         load_briefs(tmp_path / "a.txt")
     with pytest.raises(InputError, match="读取描述清单失败"):
         load_briefs(tmp_path / "missing.yaml")
+
+
+SHEET = """items:
+  - id: hit
+    cols: 3
+    rows: 2
+    fps: 20
+    brief: 打击火花
+    frames: [一, 二, 三, 四, 五%s]
+"""
+
+
+def test_sheet_item() -> None:
+    b = parse_briefs(SHEET % ", 六")
+    item = b.find("hit")
+    spec = item.sheet()
+    assert spec is not None and (spec.cols, spec.rows, spec.anchor, spec.loop, spec.fps) == (3, 2, "center", False, 20)
+    assert item.canvas() == "1536x1024" and b.asset_type_of(item) == "sprite_sheet"
+    text = b.full_brief(item)
+    assert text.startswith("打击火花。") and "3 列 2 行共 6 个" in text and "第 6 格：六" in text
+    # 普通的项不受影响
+    plain = parse_briefs("asset_type: prop\nitems:\n  - {id: a, brief: 甲}")
+    assert plain.items[0].sheet() is None and plain.asset_type_of(plain.items[0]) == "prop"
+    assert plain.full_brief(plain.items[0]) == "甲"
+
+
+@pytest.mark.parametrize(("text", "hint"), [
+    (SHEET % "", "frames 写了 5 条，3 列 × 2 行应该是 6 条，少了 1 条"),
+    (SHEET % ", 六, 七", "多了 1 条"),
+    ((SHEET % ", 六").replace("cols: 3", "cols: 5").replace("rows: 2", "rows: 1"), "不支持 5 列 1 行"),
+    ((SHEET % ", 六").replace("    rows: 2\n", ""), "hit 是序列帧，还缺 rows"),
+    ((SHEET % ", 六").replace("fps: 20", "anchor: top"), "anchor 只能是 center / bottom"),
+    ((SHEET % ", ''"), "frames 的第 6 条是空的"),
+])
+def test_sheet_item_errors(text: str, hint: str) -> None:
+    with pytest.raises(InputError, match=hint):
+        parse_briefs(text)
+
+
+def test_example_sprite_briefs_load() -> None:
+    b = load_briefs(ROOT / "examples/briefs/sprite_demo.yaml")
+    assert [i.id for i in b.items] == ["hit_arrow", "soldier_walk"]
+    assert all(i.sheet() is not None for i in b.items) and b.find("soldier_walk").same_as_ref

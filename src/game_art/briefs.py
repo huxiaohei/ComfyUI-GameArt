@@ -10,6 +10,20 @@
         asset_type: character    # 可选：这一项单独指定
 
 只认 items / prefix / asset_type，其余字段忽略，所以批量清单（ga batch 用的 manifest）也能直接读。
+
+序列帧（一张图里排多帧）的项多写几个字段，固定的那段"画面平均分成几格……"由程序拼：
+
+      - id: hit_arrow
+        cols: 3                  # 排几列几行，frames 的条数必须等于 cols × rows
+        rows: 2
+        anchor: center           # center 按主体中心对齐（特效）；bottom 按脚底对齐（站在地上的单位）
+        loop: false              # 是不是循环动作
+        fps: 20                  # 预览和导出用的帧率
+        same_as_ref: false       # 可选：画的必须是参考图里的同一个人物
+        brief: 箭射中目标时的一下打击火花，亮黄白色。
+        frames:                  # 每一帧画什么，一帧一句
+          - 一个小小的白色亮点
+          - ……
 """
 from __future__ import annotations
 
@@ -18,7 +32,10 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from . import sprite
 from .errors import InputError
+
+SHEET_ASSET_TYPE = "sprite_sheet"  # 序列帧的项没写 asset_type 时用这个
 
 
 class BriefItem(BaseModel):
@@ -26,6 +43,31 @@ class BriefItem(BaseModel):
     id: str = Field(min_length=1)
     brief: str = Field(min_length=1)
     asset_type: str | None = None
+    # 以下只有序列帧的项才写
+    cols: int | None = None
+    rows: int | None = None
+    anchor: str = "center"
+    loop: bool = False
+    fps: int = sprite.DEFAULT_FPS
+    same_as_ref: bool = False
+    frames: list[str] | None = None
+
+    @property
+    def is_sheet(self) -> bool:
+        return self.cols is not None or self.rows is not None or self.frames is not None
+
+    def sheet(self) -> sprite.SheetSpec | None:
+        """这一项是序列帧时，它怎么切、怎么播；不是就返回 None。"""
+        if not self.is_sheet:
+            return None
+        return sprite.make_spec(cols=self.cols, rows=self.rows, anchor=self.anchor, loop=self.loop, fps=self.fps)
+
+    def canvas(self) -> str | None:
+        """序列帧出图用的画布（宽x高），按排法自动定。"""
+        if self.cols is None or self.rows is None:
+            return None
+        w, h = sprite.canvas_for(self.cols, self.rows)
+        return f"{w}x{h}"
 
 
 class BriefList(BaseModel):
@@ -35,9 +77,18 @@ class BriefList(BaseModel):
     items: list[BriefItem] = Field(min_length=1)
 
     def full_brief(self, item: BriefItem) -> str:
-        """这一项最终交给扩写的描述：公共文字在前，自己的描述在后。"""
+        """这一项最终交给扩写的描述：公共文字在前，自己的描述在后。
+        序列帧的项还会拼上"分成几格、每格画什么"那一大段固定的话。"""
         prefix = self.prefix.strip()
-        return f"{prefix}{item.brief.strip()}" if prefix else item.brief.strip()
+        text = f"{prefix}{item.brief.strip()}" if prefix else item.brief.strip()
+        if item.is_sheet and item.cols and item.rows:
+            return sprite.sheet_brief(text, item.frames or [], cols=item.cols, rows=item.rows, anchor=item.anchor,
+                                      loop=item.loop, same_as_ref=item.same_as_ref)
+        return text
+
+    def asset_type_of(self, item: BriefItem) -> str | None:
+        """这一项的素材种类：自己写的 > 序列帧默认的 > 整份清单的。"""
+        return item.asset_type or (SHEET_ASSET_TYPE if item.is_sheet else self.asset_type)
 
     def find(self, item_id: str) -> BriefItem:
         for item in self.items:
@@ -45,6 +96,32 @@ class BriefList(BaseModel):
                 return item
         known = "、".join(i.id for i in self.items)
         raise InputError("unknown_brief_item", f"描述清单里没有 {item_id!r} 这一项（现有：{known}）")
+
+
+def _check_sheet(item: BriefItem, where: str) -> None:
+    """序列帧的项：cols、rows、frames 要写全，frames 的条数等于 cols × rows，排法是支持的。"""
+    if not item.is_sheet:
+        return
+    missing = [k for k in ("cols", "rows", "frames") if getattr(item, k) is None]
+    if missing:
+        raise InputError("bad_briefs", (
+            f"描述清单 {where} 的 {item.id} 是序列帧，还缺 {'、'.join(missing)}（cols、rows、frames 要一起写）"))
+    assert item.cols is not None and item.rows is not None and item.frames is not None
+    try:
+        item.sheet()
+        item.canvas()
+    except InputError as e:
+        raise InputError("bad_briefs", f"描述清单 {where} 的 {item.id}：{e.message}", e.details) from e
+    want, got = item.cols * item.rows, len(item.frames)
+    if got != want:
+        gap = f"少了 {want - got} 条" if got < want else f"多了 {got - want} 条"
+        raise InputError("bad_briefs", (
+            f"描述清单 {where} 的 {item.id}：frames 写了 {got} 条，"
+            f"{item.cols} 列 × {item.rows} 行应该是 {want} 条，{gap}"), {"item": item.id, "want": want, "got": got})
+    blank = [n for n, f in enumerate(item.frames, 1) if not f.strip()]
+    if blank:
+        raise InputError("bad_briefs", (
+            f"描述清单 {where} 的 {item.id}：frames 的第 {'、'.join(map(str, blank))} 条是空的"))
 
 
 def parse_briefs(text: str, where: str = "拖入的内容") -> BriefList:
@@ -66,6 +143,8 @@ def parse_briefs(text: str, where: str = "拖入的内容") -> BriefList:
     dup = sorted({i for i in ids if ids.count(i) > 1})
     if dup:
         raise InputError("bad_briefs", f"描述清单里有重复的 id: {where}（{'、'.join(dup)}）")
+    for item in briefs.items:
+        _check_sheet(item, where)
     return briefs
 
 
