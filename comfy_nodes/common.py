@@ -23,7 +23,7 @@ from game_art.providers.router import Router
 
 from .tensors import tensors_to_pils
 
-CATEGORY = "GameArt"
+CATEGORY = "Galley"
 
 # ---------------------------------------------------------------- Router / 错误
 _STATE: dict[str, Any] = {"key": None, "router": None}

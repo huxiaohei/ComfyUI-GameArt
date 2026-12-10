@@ -74,7 +74,7 @@ async function loadDropped(node, file) {
 const isYaml = (file) => /\.ya?ml$/i.test(file.name ?? "");
 
 app.registerExtension({
-  name: "GameArt.StyleCard",
+  name: "Galley.StyleCard",
   nodeCreated(node) {
     if (node.comfyClass !== "GAStyleCard") return;
     const path = widget(node, "path");

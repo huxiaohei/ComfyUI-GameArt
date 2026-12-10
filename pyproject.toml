@@ -1,7 +1,7 @@
 [project]
-name = "game-art"
+name = "galley"
 version = "0.1.0"
-description = "基于 ComfyUI、厂商无关的游戏美术 AI 工作流：核心库 + ComfyUI 节点包 + CLI + 批量"
+description = "Galley：把一句描述变成能入库的游戏美术资源和短音效。ComfyUI 节点包 + 命令行 ga，不绑定模型厂商"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

@@ -137,7 +137,7 @@ async function addImages(node, files) {
 const draggedImageFiles = (e) => [...(e?.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith("image/"));
 
 app.registerExtension({
-  name: "GameArt.ReferenceImages",
+  name: "Galley.ReferenceImages",
   nodeCreated(node) {
     if (node.comfyClass !== "GAReferenceImages") return;
     syncSlots(node);

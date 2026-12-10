@@ -1,4 +1,4 @@
-"""GameArt 节点注册表：每个节点一个文件，在这里汇总。
+"""Galley 节点注册表：每个节点一个文件，在这里汇总。
 
 新增节点：在本目录新建文件写节点类，然后在下面 import 并加进 _NODES 和 NODE_DISPLAY_NAME_MAPPINGS。
 """

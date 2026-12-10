@@ -216,7 +216,7 @@ const hasDirectory = (e) =>
   [...(e?.dataTransfer?.items ?? [])].some((item) => item.kind === "file" && item.webkitGetAsEntry?.()?.isDirectory);
 
 app.registerExtension({
-  name: "GameArt.SaveAsset",
+  name: "Galley.SaveAsset",
   nodeCreated(node) {
     if (!SAVE_CLASSES.includes(node.comfyClass)) return;
     const isSound = node.comfyClass === "GASaveSound";

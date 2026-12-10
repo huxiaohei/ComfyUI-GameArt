@@ -596,7 +596,7 @@ function fitNode(node) {
 }
 
 app.registerExtension({
-  name: "GameArt.QCReview",
+  name: "Galley.QCReview",
   setup() {
     if (!document.getElementById(STYLE_ID)) document.head.append(el("style", { id: STYLE_ID, textContent: CSS }));
   },

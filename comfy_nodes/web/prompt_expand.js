@@ -215,7 +215,7 @@ async function loadDropped(node, file) {
 }
 
 app.registerExtension({
-  name: "GameArt.PromptExpand",
+  name: "Galley.PromptExpand",
   nodeCreated(node) {
     if (node.comfyClass !== NODE_CLASS) return;
     const item = widget(node, "item");

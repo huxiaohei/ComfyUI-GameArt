@@ -103,7 +103,7 @@ def test_input_types_are_valid_comfy_shapes() -> None:
         cls: Any = node_cls
         it = cls.INPUT_TYPES()
         assert "required" in it, name
-        assert isinstance(cls.RETURN_TYPES, tuple) and cls.CATEGORY == "GameArt", name
+        assert isinstance(cls.RETURN_TYPES, tuple) and cls.CATEGORY == "Galley", name
         assert callable(getattr(cls, cls.FUNCTION)), name
         if cls.RETURN_TYPES:
             assert len(cls.RETURN_NAMES) == len(cls.RETURN_TYPES), name

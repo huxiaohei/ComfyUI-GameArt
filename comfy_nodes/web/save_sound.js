@@ -65,7 +65,7 @@ async function redo(node) {
 }
 
 app.registerExtension({
-  name: "GameArt.SaveSound",
+  name: "Galley.SaveSound",
   nodeCreated(node) {
     if (node.comfyClass !== SAVE_CLASS) return;
     const b = node.addWidget("button", "按处理参数重做这条", null, () => redo(node));

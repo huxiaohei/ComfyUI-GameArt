@@ -1,4 +1,4 @@
-"""GameArt ComfyUI 节点包：把 game_art 核心库暴露到编辑器里。"""
+"""Galley ComfyUI 节点包：把 game_art 核心库暴露到编辑器里。"""
 import importlib.util
 import sys
 from pathlib import Path
