@@ -7,16 +7,18 @@ from typing import Any, Literal
 from ..config import Settings, Target
 from ..errors import GAError, InputError, UpstreamError
 from ..ledger import Ledger
-from .base import ChatResult, ImageRequest, ImageResult, Message, Provider
-from .registry import get_provider
+from .base import ChatResult, ImageRequest, ImageResult, Message, Provider, SoundProvider, SoundRequest, SoundResult
+from .registry import get_provider, get_sound_provider
 
 
 class Router:
     def __init__(self, settings: Settings, ledger: Ledger,
-                 provider_factory: Callable[[Settings, str], Provider] = get_provider) -> None:
+                 provider_factory: Callable[[Settings, str], Provider] = get_provider,
+                 sound_factory: Callable[[Settings, str], SoundProvider] = get_sound_provider) -> None:
         self.settings = settings
         self.ledger = ledger
         self._factory = provider_factory
+        self._sound_factory = sound_factory
 
     @classmethod
     def from_settings(cls, s: Settings) -> Router:
@@ -39,15 +41,16 @@ class Router:
         return targets
 
     # ---- 通用执行 ----
-    def _run(self, profile: str, kind: Literal["chat", "generate", "edit"], tag: str,
-             call: Callable[[Provider, Target], Any],
+    def _run(self, profile: str, kind: Literal["chat", "generate", "edit", "sound"], tag: str,
+             call: Callable[[Any, Target], Any],
              tally: Callable[[Any], dict[str, Any]]) -> tuple[Any, Target]:
         attempts: list[dict[str, Any]] = []
         local: list[bool] = []  # 每次尝试是否为本地输入错（缺密钥等）
         for target in self.resolve(profile):
             label = f"{target.provider}:{target.model}"
             try:
-                result = call(self._factory(self.settings, target.provider), target)
+                factory = self._sound_factory if kind == "sound" else self._factory
+                result = call(factory(self.settings, target.provider), target)
             except GAError as e:
                 self.ledger.record(tag=tag, provider=target.provider, model=target.model,
                                    kind=kind, ok=False, error=f"{e.code}: {e.message}")
@@ -103,3 +106,10 @@ class Router:
         return self._run(profile, "edit", tag,
                          lambda p, t: p.edit(self._merged(req, t), model=t.model),
                          self._image_tally)
+
+    def sound(self, profile: str, req: SoundRequest, *, tag: str) -> tuple[SoundResult, Target]:
+        def call(p: SoundProvider, t: Target) -> SoundResult:
+            merged = req.model_copy(update={"params": {**t.params, **req.params}})
+            return p.sound(merged, model=t.model)
+
+        return self._run(profile, "sound", tag, call, lambda r: {"seconds": r.seconds})

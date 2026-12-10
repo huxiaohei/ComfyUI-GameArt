@@ -17,6 +17,17 @@ providers:
     gemini_image_models: ["gemini-*"]
     timeout: 120
 
+  # 出音效（文字生成短音效）。密钥写进同目录的 .env：ELEVENLABS_API_KEY=...
+  # 要开付费套餐才能商用（免费套餐不能商用，还要署名）；条款原文见 license.url。
+  elevenlabs:
+    type: elevenlabs_sfx
+    base_url: https://api.elevenlabs.io/v1
+    api_key_env: ELEVENLABS_API_KEY
+    timeout: 120
+    license:
+      name: ElevenLabs Sound Effects Terms（ElevenCreative Terms 附件 4，付费套餐可商用）
+      url: https://elevenlabs.io/sound-effects-terms
+
   # 本机模型服务示例（Ollama、LM Studio 等提供 OpenAI 兼容接口的都可以）。
   # 取消注释后刷新 ComfyUI 页面，节点的模型下拉里就会出现 local:qwen2.5:14b。
   # 本机服务只能用于文字类节点（扩写、看图、质检）；本机出图要用 ComfyUI 自带的采样节点另搭工作流。
@@ -43,6 +54,10 @@ profiles:
   image_edit:
     - {provider: aihubmix, model: gpt-image-2.6-sunburst, params: {quality: medium}}
     - {provider: aihubmix, model: gpt-image-1, params: {quality: medium}}   # 上一个不可用时自动换这个
+  # 出音效。output_format 用 mp3 时要装 ffmpeg 来解码；开了高档套餐可以改成 pcm_44100，就不需要 ffmpeg。
+  # prompt_influence 0–1：越大越贴提示词，越小越放开。
+  sound:
+    - {provider: elevenlabs, model: eleven_text_to_sound_v3, params: {output_format: mp3_44100_128, prompt_influence: 0.6}}
 
 # 估算价格（美元），键为 "provider:model"。只是按配置估算，请以服务商账单为准。
 # 若上游响应带 usage，token 数也会记入账本（配置了 per_1k_* 才会计入费用）。
@@ -59,6 +74,9 @@ pricing:
   "aihubmix:gpt-4o":
     per_1k_input_tokens: 0.0025
     per_1k_output_tokens: 0.01
+  # 音效按向接口要的秒数计价（2026-12 查得约 0.12 美元/分钟）。最短要 0.5 秒。
+  "elevenlabs:eleven_text_to_sound_v3":
+    per_second: 0.002
 
 comfy_url: http://127.0.0.1:8188
 # ComfyUI 的安装目录（里面有 custom_nodes/ 和 main.py 的那一层），必须改成你自己机器上的路径
@@ -68,3 +86,7 @@ max_retries: 2
 
 # 节点"尺寸"下拉里的选项（宽x高）。下面是 gpt-image-1 支持的全部尺寸；换出图模型时按它支持的尺寸改。
 image_sizes: ["1024x1024", "1536x1024", "1024x1536"]
+
+# 解码 mp3 音效用的 ffmpeg。留空时按 PATH、/opt/homebrew/bin、/usr/local/bin 的顺序找；
+# ComfyUI 从桌面图标启动时可能拿不到终端的 PATH，找不到就在这里写完整路径。
+# ffmpeg: /opt/homebrew/bin/ffmpeg

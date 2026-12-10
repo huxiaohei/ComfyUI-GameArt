@@ -10,6 +10,8 @@
 // - 「另存选中的图…」按钮：定稿用。先在节点的预览里点一下要的那张图，再点按钮，弹出系统的文件夹选择窗口，
 //   选完后后台把这张图和它的 .json 记录复制过去，文件名是 name 那一栏的名字（不带编号）；已有同名文件时不覆盖，
 //   自动加 _2、_3。节点上有多张图又没选中时，会先弹一个列表让你选是哪一张。
+// 「保存音效」（GASaveSound）节点也用这里的选文件夹、定稿、另存；它特有的「按处理参数重做这条」在 save_sound.js。
+// 音效定稿后，能贴进游戏 CREDITS.md 的那一行会显示在提示里，并复制到剪贴板。
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
@@ -95,10 +97,13 @@ async function saveAs(node, index) {
   // data.cancelled：在选择窗口里点了取消，什么都不用说
 }
 
-// 定稿提示里怎么说：替换了旧的要讲明白
+// 定稿提示里怎么说：替换了旧的要讲明白；音效带上 CREDITS 那一行
 export const finalMessage = (data) =>
   (data.replaced ? `已保存为定稿（替换了原来的）：${data.saved}` : `已保存为定稿：${data.saved}`) +
-  (data.removed > 0 ? `，并删除了 ${data.removed} 张候选图` : "");
+  (data.removed > 0 ? `，并删除了 ${data.removed} 个候选` : "") +
+  (data.credits ? `。贴进 CREDITS.md 的一行（已复制）：${data.credits}` : "");
+
+export const SAVE_CLASSES = ["GASaveAsset", "GASaveSound"];
 
 const CLEANUP_PROP = "ga_final_cleanup";
 // 这个保存节点上有没有打开「定稿后删除候选图」
@@ -140,14 +145,16 @@ async function finalize(node, index) {
   const path = savedFiles(node)[index];
   if (!path) return;
   const data = await saveFinal(node, path);
-  if (data) toast("success", finalMessage(data));
+  if (!data) return;
+  if (data.credits) await navigator.clipboard?.writeText?.(data.credits)?.catch?.(() => {});
+  toast("success", finalMessage(data));
 }
 
 // action：对选中的那张图做什么（saveAs 另存 / finalize 定稿）；verb 用在提示里
 function saveSelected(node, event, action = saveAs, verb = "另存") {
   const files = savedFiles(node);
   if (!files.length) {
-    toast("warn", `还没有可以${verb}的图：请先运行一次。`);
+    toast("warn", `还没有可以${verb}的结果：请先运行一次。`);
     return;
   }
   if (choosing) {
@@ -211,7 +218,8 @@ const hasDirectory = (e) =>
 app.registerExtension({
   name: "GameArt.SaveAsset",
   nodeCreated(node) {
-    if (node.comfyClass !== "GASaveAsset") return;
+    if (!SAVE_CLASSES.includes(node.comfyClass)) return;
+    const isSound = node.comfyClass === "GASaveSound";
     const target = widget(node, "subfolder");
     if (target) {
       const manual = target.onClick?.bind(target);
@@ -246,16 +254,24 @@ app.registerExtension({
     }, { on: "删除", off: "保留" });
     cleanup.serialize = false;
     cleanup.options = { ...(cleanup.options ?? {}), serialize: false };
-    cleanup.tooltip = "默认保留。打开后，点「保存为定稿」时会把 subfolder 里这个 name 的带编号候选图（如 guanyu_00001.png）和它们的记录全部删掉，只留定稿。删掉的图找不回来，确定不再对比了再打开。";
+    cleanup.tooltip = isSound
+      ? "默认保留。打开后，点「保存为定稿」时会把 subfolder 里这个 name 的带编号候选（如 hit_1_00001.wav）连同原始声音、记录、波形图全部删掉，只留定稿。删掉的找不回来，确定不再对比了再打开。"
+      : "默认保留。打开后，点「保存为定稿」时会把 subfolder 里这个 name 的带编号候选图（如 guanyu_00001.png）和它们的记录全部删掉，只留定稿。删掉的图找不回来，确定不再对比了再打开。";
     // 打开已保存的工作流时，properties 在节点建好之后才读进来：这时把开关拨到存下来的状态
     const configured = node.onConfigure?.bind(node);
     node.onConfigure = function (info) {
       configured?.(info);
       cleanup.value = wantsCleanup(node);
     };
-    addButton("保存为定稿", (event) => saveSelected(node, event, finalize, "定稿"),
-      "一键定稿：先在预览里点一下要的那张图，再点这里。图片和记录会存到上面 subfolder 的位置，文件名就是 name（不带编号）；已有同名的定稿会被替换。上面的开关打开时，还会删掉这个 name 的候选图。");
-    addButton("另存选中的图…", (event) => saveSelected(node, event), "要存到别的地方时用：先在预览里点一下要的那张图，再点这里选文件夹，图片和记录会以 name 为文件名复制过去。");
+    if (isSound) {
+      addButton("保存为定稿", (event) => saveSelected(node, event, finalize, "定稿"),
+        "把刚出的这一条定稿：wav 和记录存到上面 subfolder 的位置，文件名就是 name（不带编号）；已有同名的定稿会被替换。定稿后会给出能贴进 CREDITS.md 的一行，并复制到剪贴板。");
+      addButton("另存这条…", (event) => saveSelected(node, event), "要存到别的地方时用：选文件夹后，这一条的 wav 和记录会以 name 为文件名复制过去。");
+    } else {
+      addButton("保存为定稿", (event) => saveSelected(node, event, finalize, "定稿"),
+        "一键定稿：先在预览里点一下要的那张图，再点这里。图片和记录会存到上面 subfolder 的位置，文件名就是 name（不带编号）；已有同名的定稿会被替换。上面的开关打开时，还会删掉这个 name 的候选图。");
+      addButton("另存选中的图…", (event) => saveSelected(node, event), "要存到别的地方时用：先在预览里点一下要的那张图，再点这里选文件夹，图片和记录会以 name 为文件名复制过去。");
+    }
 
     node.onDragOver = (e) => [...(e?.dataTransfer?.items ?? [])].some((item) => item.kind === "file");
     node.onDragDrop = (e) => {

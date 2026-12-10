@@ -17,8 +17,9 @@ class LedgerEntry(BaseModel):
     tag: str
     provider: str
     model: str
-    kind: Literal["chat", "generate", "edit"]
+    kind: Literal["chat", "generate", "edit", "sound"]
     images: int = 0
+    seconds: float = 0
     input_tokens: int = 0
     output_tokens: int = 0
     cost: float
@@ -35,7 +36,8 @@ class Ledger:
     def from_settings(cls, s: Settings) -> Ledger:
         return cls(s.data_dir / "ledger.jsonl", s.pricing)
 
-    def _cost(self, provider: str, model: str, images: int, input_tokens: int, output_tokens: int) -> float:
+    def _cost(self, provider: str, model: str, images: int, input_tokens: int, output_tokens: int,
+              seconds: float = 0.0) -> float:
         p = self.pricing.get(f"{provider}:{model}")
         if p is None:
             return 0.0
@@ -43,6 +45,7 @@ class Ledger:
             images * p.per_image
             + input_tokens / 1000 * p.per_1k_input_tokens
             + output_tokens / 1000 * p.per_1k_output_tokens
+            + seconds * p.per_second
         )
 
     def record(
@@ -51,17 +54,18 @@ class Ledger:
         tag: str,
         provider: str,
         model: str,
-        kind: Literal["chat", "generate", "edit"],
+        kind: Literal["chat", "generate", "edit", "sound"],
         images: int = 0,
+        seconds: float = 0.0,
         input_tokens: int = 0,
         output_tokens: int = 0,
         ok: bool,
         error: str | None = None,
     ) -> LedgerEntry:
-        cost = self._cost(provider, model, images, input_tokens, output_tokens) if ok else 0.0
+        cost = self._cost(provider, model, images, input_tokens, output_tokens, seconds) if ok else 0.0
         entry = LedgerEntry(
             ts=datetime.now(UTC), tag=tag, provider=provider, model=model,
-            kind=kind, images=images, input_tokens=input_tokens,
+            kind=kind, images=images, seconds=seconds, input_tokens=input_tokens,
             output_tokens=output_tokens, cost=cost, ok=ok, error=error,
         )
         self.path.parent.mkdir(parents=True, exist_ok=True)

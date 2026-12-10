@@ -12,6 +12,7 @@ from typing import Any, Literal, Protocol
 from PIL import Image
 from pydantic import BaseModel, Field
 
+from .briefs import SOUND_ASSET_TYPE
 from .config import Target
 from .errors import InputError, UpstreamError
 from .imaging import flatten_for_review
@@ -110,6 +111,7 @@ ASSET_TYPES: dict[str, str] = {
     "sprite_sheet": "序列图：一张图平均分成几格，每格画同一个动作的一帧。需求里写的列数、行数、总格数和每一格画什么"
                     "必须原样保留（这里的格数是硬性要求，照写具体数字）；每格的内容在那一格里居中、不碰格子的边，"
                     "格子之间没有分隔线、边框、编号，各格的画风、大小、配色完全一致，背景干净",
+    SOUND_ASSET_TYPE: "短音效：一声单独的、一次性的游戏音效，不是音乐，没有人声",
 }
 
 
@@ -122,7 +124,8 @@ def expand_prompt(router: ChatRouter, brief: str, *, asset_type: str, style: Sty
                   ref_description: str = "", feedback: str = "", tag: str,
                   profile: str = "text") -> ExpandedPrompt:
     """feedback：上一版图片的修订意见（质检问题 + 使用者补充），一行一条；空 = 第一次出图。"""
-    system = _template("expand.md").safe_substitute(
+    sound = asset_type == SOUND_ASSET_TYPE
+    system = _template("expand_sfx.md" if sound else "expand.md").safe_substitute(
         brief=brief, asset_type=describe_asset_type(asset_type), style=_style_text(style),
         ref_description=ref_description or "（无）", feedback=_feedback_text(feedback))
     messages = [Message(role="system", text=system),
@@ -146,6 +149,9 @@ def expand_prompt(router: ChatRouter, brief: str, *, asset_type: str, style: Sty
             last_err = f"{e}; 原始输出: {res.text[:200]!r}"
     else:
         raise UpstreamError("bad_llm_json", f"模型两次都没有返回合法 JSON: {last_err}")
+    if sound:
+        # 音效接口没有反向提示词，模板要求把不要的东西写成正面说法并进 prompt；风格卡已经在模板里交给模型了
+        return ExpandedPrompt(prompt=prompt, negative="")
     if style:
         prompt = _merge(prompt, style.positive)
         negative = _merge(negative, style.negative)

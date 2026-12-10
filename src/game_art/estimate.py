@@ -1,6 +1,7 @@
 """按配置里的单价估算一次运行要花多少钱（--max-cost 用），提交之前算，不联网。
 
 只是估算：出图按"这个模型组里最贵的那个模型 × 张数"算（失败换下一个时最多只有一个成功计费）；
+音效按"最贵的每秒单价 × 向模型要的秒数"算；
 文字和看图调用按固定的 token 数估（EST_INPUT_TOKENS / EST_OUTPUT_TOKENS）。没写单价的模型记为 0。
 """
 from __future__ import annotations
@@ -9,10 +10,12 @@ import json
 from typing import Any
 
 from .config import Pricing, Settings, Target
+from .sound import requested_seconds
 
 EST_INPUT_TOKENS = 3000  # 一次文字/看图调用大约的输入 token（含一张图）
 EST_OUTPUT_TOKENS = 1000
 LAZY_QC_INPUTS = ("image", "mask", "meta")  # 「质检结果」在修图/补质检时不向上游要的输入
+LAZY_SOUND_INPUTS = ("audio", "meta")  # 「本机处理」重做时（source 不为空）不向上游要的输入
 
 
 def _is_link(v: Any) -> bool:
@@ -45,6 +48,10 @@ def chat_cost(settings: Settings, profile: str, calls: int = 1) -> float:
     return each * calls
 
 
+def sound_cost(settings: Settings, profile: str, seconds: float) -> float:
+    return max((p.per_second for p in _price(settings, profile)), default=0.0) * seconds
+
+
 def _fix_job(node: dict[str, Any]) -> dict[str, Any] | None:
     raw = node["inputs"].get("fix")
     if not isinstance(raw, str) or not raw.strip():
@@ -67,7 +74,11 @@ def _executed(wf: dict[str, Any]) -> set[str]:
             continue
         seen.add(nid)
         node = wf[nid]
-        skip = LAZY_QC_INPUTS if node["class_type"] == "GAQCReview" and _fix_job(node) else ()
+        skip: tuple[str, ...] = ()
+        if node["class_type"] == "GAQCReview" and _fix_job(node):
+            skip = LAZY_QC_INPUTS
+        elif node["class_type"] == "GASoundProcess" and str(node["inputs"].get("source") or "").strip():
+            skip = LAZY_SOUND_INPUTS
         stack += [v[0] for k, v in node["inputs"].items() if _is_link(v) and k not in skip]
     return seen
 
@@ -91,6 +102,9 @@ def estimate_cost(wf: dict[str, Any], settings: Settings) -> float:
                          image_cost(settings, ins.get("edit_profile", "image_edit"), n))
         elif cls == "GACloudEdit":
             total += image_cost(settings, ins.get("profile", "image_edit"), n)
+        elif cls == "GASoundGenerate":
+            seconds = requested_seconds(float(ins.get("duration") or 0))
+            total += sound_cost(settings, ins.get("profile", "sound"), seconds)
         elif cls == "GAQCScore":
             total += chat_cost(settings, ins.get("profile", "vision"), images)
         elif cls == "GAQCReview":

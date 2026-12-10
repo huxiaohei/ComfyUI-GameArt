@@ -453,3 +453,19 @@ def test_fit_dry_run_changes_nothing(tmp_path: Path) -> None:
 
 def test_fit_missing_path_exit_3(tmp_path: Path) -> None:
     assert runner.invoke(cli.app, ["fit", str(tmp_path / "nope.png")]).exit_code == 3
+
+
+@responses.activate
+def test_config_check_sound_provider_needs_key_and_ffmpeg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    p = write_cfg(tmp_path, comfy_url=CB, providers={"el": {"type": "elevenlabs_sfx", "base_url": "https://el.test/v1",
+                                                            "api_key_env": "EL_KEY"}},
+                  profiles={"sound": ["el:sfx"]}, ffmpeg=str(tmp_path / "no-ffmpeg"))
+    monkeypatch.setenv("GAME_ART_CONFIG", str(p))
+    monkeypatch.setenv("EL_KEY", "secret-el")
+    responses.get(f"{CB}/api/system_stats", json={})
+    responses.get(f"{CB}/api/object_info", json={"GACloudGenerate": {}})
+    r = runner.invoke(cli.app, ["config", "check"])
+    assert r.exit_code == 3
+    assert "✓ provider el：已设置密钥 EL_KEY" in r.stdout and "✗ ffmpeg" in r.stdout
+    assert "secret-el" not in r.stdout + r.stderr
+    assert not any("el.test" in str(c.request.url) for c in responses.calls)  # 不去探模型列表

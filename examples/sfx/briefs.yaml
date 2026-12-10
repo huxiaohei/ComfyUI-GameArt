@@ -1,0 +1,19 @@
+# 音效的描述清单示例：《三国守御录》第一批最缺的四条打击音（出手、命中）。
+# 用法：在编辑器里打开 sound_effect 工作流，点「提示词扩写」节点的 item 选一条，描述和时长会自动填好，再点运行。
+# 命令行：ga run --preset <项目里另存的 sfx.json> --item hit_1
+# 每条写 id、brief（中文描述，写听感和用在哪）、duration（秒，0.1–4）。每条都一样的要求写在 prefix。
+asset_type: sound_effect
+prefix: 塔防游戏里一秒会响很多次的短音效，要短、不刺耳、很多个叠在一起也不糊。一触发就响，开头没有空当。
+items:
+  - id: shot_1
+    duration: 0.2
+    brief: 弓出手。弓弦一弹、箭破空的一声，干、短，没有拉弦的前奏。
+  - id: hit_1
+    duration: 0.15
+    brief: 弓命中。箭钉进木头或皮甲的一声"笃"，闷、实，没有余音。
+  - id: hit_3
+    duration: 0.3
+    brief: 法命中。一小团火扑上去的"噗"，带一点气流声，不要爆炸。
+  - id: hit_4
+    duration: 0.4
+    brief: 阵命中。一声脆雷，近、短，不要滚雷的尾巴。

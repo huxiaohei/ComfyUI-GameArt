@@ -304,3 +304,12 @@ def test_qc_prompt_forbids_flagging_transparency() -> None:
     router = FakeRouter('{"score":8,"issues":[]}')
     qc_score(router, Image.new("RGBA", (8, 8), (0, 0, 0, 0)), brief="龙", style=None, tag="t")
     assert "透明底正是想要的结果" in router.calls[0]["messages"][0].text
+
+
+def test_expand_sound_effect_uses_sfx_template_and_no_negative() -> None:
+    router = FakeRouter('{"prompt":"a short dry bow twang","negative":"reverb"}')
+    r = expand_prompt(router, "弓出手", asset_type="sound_effect", style=_style(positive="干声", negative="混响"),
+                      tag="t", feedback="尾巴太长")
+    assert r.prompt == "a short dry bow twang" and r.negative == ""
+    system = router.calls[0]["messages"][0].text
+    assert "音效设计师" in system and "干声" in system and "尾巴太长" in system

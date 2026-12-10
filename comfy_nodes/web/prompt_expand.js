@@ -5,6 +5,7 @@
 //   清空上一项留下的修订意见，并把下游「保存资产」的文件名改成这一项的 id。
 //   序列帧的项（清单里写了 cols / rows / frames）还会把切法填进下游的「序列帧」节点，
 //   并把「云端生图」的画布改成这种排法对应的尺寸。
+//   音效的项（清单里写了 duration）会把时长填进下游的「出音效」节点，文件名改在「保存音效」上。
 //   按住 Shift 再点，是原来的手动输入框。
 // 实际出图以 brief 里的文字为准：选完以后还可以接着改。
 import { app } from "../../scripts/app.js";
@@ -12,6 +13,8 @@ import { api } from "../../scripts/api.js";
 
 const NODE_CLASS = "GAPromptExpand";
 const SAVE_CLASS = "GASaveAsset";
+const SOUND_SAVE_CLASS = "GASaveSound";
+const SOUND_GEN_CLASS = "GASoundGenerate";
 const SHEET_CLASS = "GASpriteSheet";
 const GEN_CLASS = "GACloudGenerate";
 const SHEET_KEYS = ["cols", "rows", "anchor", "fps", "loop"];
@@ -102,7 +105,7 @@ async function currentItems(node) {
 
 // 顺着连线往下游找某一种节点；没连上时，画布上只有一个就用它。
 function findSave(node) {
-  return findDown(node, SAVE_CLASS);
+  return findDown(node, SAVE_CLASS) ?? findDown(node, SOUND_SAVE_CLASS);
 }
 
 function findDown(node, wanted) {
@@ -129,6 +132,11 @@ export function applyItem(node, item) {
   const renamed = save ? setWidget(save, "name", item.id) : false;
   save?.setDirtyCanvas?.(true, true);
   node.setDirtyCanvas?.(true, true);
+  if (item.duration != null) {
+    const problem = applyDuration(node, item.duration);
+    toast(problem ? "warn" : "info", problem ?? `已选 ${item.id}：描述和时长 ${item.duration} 秒都已填好。`);
+    return;
+  }
   if (item.sheet) {
     const problem = applySheet(node, item.sheet);
     toast(problem ? "warn" : "info", problem
@@ -138,6 +146,16 @@ export function applyItem(node, item) {
   toast("info", renamed
     ? `已选 ${item.id}：描述已填进 brief，保存的文件名改成了 ${item.id}。`
     : `已选 ${item.id}：描述已填进 brief。`);
+}
+
+// 音效的项：把时长填进「出音效」节点。返回要提醒使用者的话，一切正常返回 null。
+export function applyDuration(node, duration) {
+  const gen = findDown(node, SOUND_GEN_CLASS);
+  if (!gen || !setWidget(gen, "duration", duration)) {
+    return "这一项是音效，但画布上没有「出音效」节点：请用 sound_effect 工作流来出。";
+  }
+  gen.setDirtyCanvas?.(true, true);
+  return null;
 }
 
 // 序列帧的项：把切法填进「序列帧」节点，画布填进「云端生图」。返回要提醒使用者的话，一切正常返回 null。

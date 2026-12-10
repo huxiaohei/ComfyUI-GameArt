@@ -24,6 +24,14 @@
         frames:                  # 每一帧画什么，一帧一句
           - 一个小小的白色亮点
           - ……
+
+音效的清单整份写 asset_type: sound_effect，每项多写 duration（秒，0.1–4）：
+
+    asset_type: sound_effect
+    items:
+      - id: hit_1
+        duration: 0.15
+        brief: 箭钉进木头的一声"笃"，闷、实，没有余音。
 """
 from __future__ import annotations
 
@@ -36,6 +44,8 @@ from . import sprite
 from .errors import InputError
 
 SHEET_ASSET_TYPE = "sprite_sheet"  # 序列帧的项没写 asset_type 时用这个
+SOUND_ASSET_TYPE = "sound_effect"  # 短音效：每项要写 duration（秒）
+MIN_DURATION, MAX_DURATION = 0.1, 4.0
 
 
 class BriefItem(BaseModel):
@@ -51,6 +61,8 @@ class BriefItem(BaseModel):
     fps: int = sprite.DEFAULT_FPS
     same_as_ref: bool = False
     frames: list[str] | None = None
+    # 只有音效的项才写：要多长（秒）
+    duration: float | None = None
 
     @property
     def is_sheet(self) -> bool:
@@ -124,6 +136,18 @@ def _check_sheet(item: BriefItem, where: str) -> None:
             f"描述清单 {where} 的 {item.id}：frames 的第 {'、'.join(map(str, blank))} 条是空的"))
 
 
+def _check_sound(item: BriefItem, asset_type: str | None, where: str) -> None:
+    """音效的项要写 duration，在 0.1–4 秒之间。"""
+    if asset_type != SOUND_ASSET_TYPE:
+        return
+    if item.duration is None:
+        raise InputError("bad_briefs", f"描述清单 {where} 的 {item.id} 是音效，要写 duration（多少秒，如 0.2）")
+    if not MIN_DURATION <= item.duration <= MAX_DURATION:
+        raise InputError("bad_briefs", (
+            f"描述清单 {where} 的 {item.id}：duration 是 {item.duration:g} 秒，"
+            f"音效只支持 {MIN_DURATION:g}–{MAX_DURATION:g} 秒"))
+
+
 def parse_briefs(text: str, where: str = "拖入的内容") -> BriefList:
     try:
         data = yaml.safe_load(text)
@@ -145,6 +169,7 @@ def parse_briefs(text: str, where: str = "拖入的内容") -> BriefList:
         raise InputError("bad_briefs", f"描述清单里有重复的 id: {where}（{'、'.join(dup)}）")
     for item in briefs.items:
         _check_sheet(item, where)
+        _check_sound(item, briefs.asset_type_of(item), where)
     return briefs
 
 

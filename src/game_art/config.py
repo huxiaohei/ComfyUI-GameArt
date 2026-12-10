@@ -31,6 +31,8 @@ class ProviderConfig(BaseModel):
     gemini_base_url: str = ""
     timeout: float = 120
     extra: dict[str, Any] = Field(default_factory=dict)
+    # 生成内容的授权条款（name、url），写进音效的 .json 和定稿给出的 CREDITS 那一行
+    license: dict[str, str] | None = None
 
     @model_validator(mode="after")
     def _need_base_url(self) -> Self:
@@ -59,6 +61,7 @@ class Pricing(BaseModel):
     per_image: float = 0
     per_1k_input_tokens: float = 0
     per_1k_output_tokens: float = 0
+    per_second: float = 0  # 音效按请求的秒数计价
 
 
 class Settings(BaseModel):
@@ -71,6 +74,8 @@ class Settings(BaseModel):
     max_retries: int = 2
     # 节点"尺寸"下拉里的选项（宽x高）。能用哪些尺寸由出图模型决定，换模型时改这里
     image_sizes: list[str] = Field(default_factory=lambda: ["1024x1024", "1536x1024", "1024x1536"])
+    # 解码 mp3 用的 ffmpeg；留空时按 PATH、/opt/homebrew/bin、/usr/local/bin 的顺序找
+    ffmpeg: str = ""
     config_dir: Path
 
     @field_validator("comfy_root", "data_dir", "config_dir", mode="before")
@@ -110,13 +115,25 @@ class Settings(BaseModel):
         return key
 
 
-def model_choices(settings: Settings) -> list[str]:
-    """节点"模型"下拉的选项：先是各 profile 名，再是配置里出现过的 provider:model。"""
-    out = list(settings.profiles)
-    for targets in settings.profiles.values():
+SOUND_PROVIDER_TYPES = ("elevenlabs_sfx",)  # 只能出音效的厂商类型
+
+
+def is_sound_provider(settings: Settings, name: str) -> bool:
+    cfg = settings.providers.get(name)
+    return cfg is not None and cfg.type in SOUND_PROVIDER_TYPES
+
+
+def model_choices(settings: Settings, *, sound: bool = False) -> list[str]:
+    """节点"模型"下拉的选项：先是各 profile 名，再是配置里出现过的 provider:model。
+    sound 为真时只列出音效的模型组和模型，否则只列出其余的（出音效的模型放进文字、出图的下拉里只会选错）。"""
+    profiles = {k: v for k, v in settings.profiles.items()
+                if bool(v) and all(is_sound_provider(settings, t.provider) for t in v) == sound}
+    out = list(profiles)
+    for targets in profiles.values():
         out += [f"{t.provider}:{t.model}" for t in targets]
     for name, cfg in settings.providers.items():
-        out += [f"{name}:{m}" for m in cfg.models]
+        if is_sound_provider(settings, name) == sound:
+            out += [f"{name}:{m}" for m in cfg.models]
     return list(dict.fromkeys(out))
 
 

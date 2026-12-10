@@ -51,3 +51,23 @@ class Provider(Protocol):
     def generate(self, req: ImageRequest, *, model: str) -> ImageResult: ...
 
     def edit(self, req: ImageRequest, *, model: str) -> ImageResult: ...
+
+
+class SoundRequest(BaseModel):
+    prompt: str
+    duration: float  # 向接口要多长（秒），按它计价
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class SoundResult(BaseModel):
+    data: bytes
+    format: str  # 接口返回的格式，如 mp3_44100_128、pcm_44100
+    seconds: float
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
+class SoundProvider(Protocol):
+    """出音效的厂商。和出图的 Provider 分开，免得出图的厂商都要加一个用不上的方法。"""
+    name: str
+
+    def sound(self, req: SoundRequest, *, model: str) -> SoundResult: ...

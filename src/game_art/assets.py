@@ -19,11 +19,15 @@ def record_path(png: Path) -> Path:
     return png.with_suffix(".json")
 
 
-def checked_asset(path: Path) -> Path:
-    """必须是 .png，旁边要有同名 .json 记录。返回完整路径。"""
+SUFFIXES = (".png", ".wav")  # 图片和音效
+
+
+def checked_asset(path: Path, suffixes: tuple[str, ...] = (".png",)) -> Path:
+    """必须是 suffixes 里的一种（默认 .png），旁边要有同名 .json 记录。返回完整路径。"""
     p = Path(path).expanduser().resolve()
-    if p.suffix.lower() != ".png" or not p.is_file():
-        raise InputError("bad_asset", f"找不到这张图（要写 .png 文件的路径）：{p}")
+    if p.suffix.lower() not in suffixes or not p.is_file() or p.name.lower().endswith(".src.wav"):
+        what = "这张图" if suffixes == (".png",) else "这个文件"
+        raise InputError("bad_asset", f"找不到{what}（要写 {' 或 '.join(suffixes)} 文件的路径）：{p}")
     if not record_path(p).is_file():
         raise InputError("bad_asset", f"这张图旁边没有同名的 .json 记录：{record_path(p)}")
     return p
@@ -113,16 +117,17 @@ def pick_issues(record: dict[str, Any], numbers: list[int], *, details_only: boo
 
 
 def finalize(source: Path, name: str, *, force: bool) -> tuple[Path, Path | None]:
-    """定稿：把候选图和记录拷成同目录下的 <name>.png / <name>.json，候选图不动。
+    """定稿：把候选（图片或音效）和记录拷成同目录下的 <name>.png（或 .wav）/ <name>.json，候选不动。
     目标已存在时不覆盖；force 时先把旧定稿挪到 _final_backup/<name>_<时间>.png（连同记录）。
     返回（定稿路径，旧定稿的备份路径或 None）。"""
-    source = checked_asset(source)
-    name = name.strip().removesuffix(".png")
+    source = checked_asset(source, SUFFIXES)
+    ext = source.suffix.lower()
+    name = name.strip().removesuffix(ext)
     if not name or "/" in name or "\\" in name or ".." in name:
         raise InputError("bad_name", f"定稿名不合法：{name!r}（不能为空，不能含路径分隔符或 ..）")
-    dest = source.parent / f"{name}.png"
+    dest = source.parent / f"{name}{ext}"
     if dest == source:
-        raise InputError("bad_asset", f"这张图已经是定稿了：{dest}")
+        raise InputError("bad_asset", f"这个文件已经是定稿了：{dest}")
     exists = [p for p in (dest, record_path(dest)) if p.exists()]
     backup: Path | None = None
     if exists:
@@ -132,7 +137,7 @@ def finalize(source: Path, name: str, *, force: bool) -> tuple[Path, Path | None
         keep = source.parent / FINAL_BACKUP
         keep.mkdir(exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        backup = keep / f"{name}_{stamp}.png"
+        backup = keep / f"{name}_{stamp}{ext}"
         for p in exists:
             shutil.move(str(p), str(keep / f"{name}_{stamp}{p.suffix}"))
     copy_with_record(source, record_path(source), dest)

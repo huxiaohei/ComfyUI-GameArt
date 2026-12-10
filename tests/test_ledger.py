@@ -71,3 +71,9 @@ def test_from_settings(tmp_path: Path) -> None:
     lg = Ledger.from_settings(s)
     assert lg.path == tmp_path / "d" / "ledger.jsonl"
     assert lg.record(tag="t", provider="p", model="m", kind="generate", images=1, ok=True).cost == 1
+
+
+def test_sound_cost_by_seconds(tmp_path: Path) -> None:
+    lg = Ledger(tmp_path / "l.jsonl", {"e:sfx": Pricing(per_second=0.002)})
+    e = lg.record(tag="t", provider="e", model="sfx", kind="sound", seconds=0.5, ok=True)
+    assert e.cost == pytest.approx(0.001) and e.seconds == 0.5

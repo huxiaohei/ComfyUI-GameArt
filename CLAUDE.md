@@ -75,7 +75,7 @@ uv run ruff check
 |---|---|---|
 | 命令行 | `src/game_art/cli/app.py` 的 `main` | 每个子命令是一个函数，真正的逻辑在其内部的 `body()` 里，外层 `_guarded()` 把错误统一转成中文提示和退出码 |
 | ComfyUI 加载节点 | `comfy_nodes/__init__.py` | `ga comfy install` 在 `custom_nodes/` 下建符号链接指向 `comfy_nodes/`；这个文件把 `src/` 加进搜索路径，并导出 `NODE_CLASS_MAPPINGS` |
-| 编辑器里的脚本 | `comfy_nodes/web/` | 每个文件服务一个节点，需要后台配合的接口在 `comfy_nodes/routes.py`。`style_card.js`：把风格卡文件读进编辑框、支持拖入。`reference_images.js`：把拖进来的图片变成「加载图像」节点并连线。`prompt_expand.js`：读描述清单、点 `item` 选一项并填进 `brief`。`save_asset.js`：点 `subfolder` 弹系统的文件夹选择窗口；「保存为定稿」按钮调 `/game_art/save_final`，后台不弹窗，用 `finalize_asset` 把图和记录存成 `subfolder` 里的 `<name>.png`，已有的直接替换；节点上的「定稿后删除候选图」开关（默认关，状态存在 `node.properties.ga_final_cleanup`，不是节点的输入）打开时请求里带 `cleanup: true`，后台存好定稿后用 `_remove_candidates` 删掉同目录下 `<name>_五位编号` 的图和记录，别的文件不碰（`saveFinal` 是导出的，`qc_review.js` 的同名按钮也用它）；「另存选中的图…」按钮调 `/game_art/save_as`，后台弹窗选文件夹后用 `copy_asset` 把图和记录复制过去（节点运行时在 `ui.ga_files` 里给出每张图的完整路径）。`qc_review.js`：「质检结果」节点上的面板，把勾选的问题写回「提示词扩写」的 `feedback` |
+| 编辑器里的脚本 | `comfy_nodes/web/` | 每个文件服务一个节点，需要后台配合的接口在 `comfy_nodes/routes.py`。`style_card.js`：把风格卡文件读进编辑框、支持拖入。`reference_images.js`：把拖进来的图片变成「加载图像」节点并连线。`prompt_expand.js`：读描述清单、点 `item` 选一项并填进 `brief`。`save_asset.js`：点 `subfolder` 弹系统的文件夹选择窗口；「保存为定稿」按钮调 `/game_art/save_final`，后台不弹窗，用 `finalize_asset` 把图和记录存成 `subfolder` 里的 `<name>.png`，已有的直接替换；节点上的「定稿后删除候选图」开关（默认关，状态存在 `node.properties.ga_final_cleanup`，不是节点的输入）打开时请求里带 `cleanup: true`，后台存好定稿后用 `_remove_candidates` 删掉同目录下 `<name>_五位编号` 的图和记录，别的文件不碰（`saveFinal` 是导出的，`qc_review.js` 的同名按钮也用它）；「另存选中的图…」按钮调 `/game_art/save_as`，后台弹窗选文件夹后用 `copy_asset` 把图和记录复制过去（节点运行时在 `ui.ga_files` 里给出每张图的完整路径）。`qc_review.js`：「质检结果」节点上的面板，把勾选的问题写回「提示词扩写」的 `feedback`。`save_sound.js`：「保存音效」上的「按处理参数重做这条」（选文件夹、定稿、另存由 `save_asset.js` 一起处理，它认 `GASaveAsset` 和 `GASaveSound` 两种节点） |
 
 **一次 `ga run` 走过的路**（`cli/app.py` 的 `run`）
 
@@ -128,9 +128,12 @@ class GACloudGenerate:
 | `GAQCReview` | `qc_score`、`common_issues`；修图时 `fix_instruction`、`router.edit` | `steps.py`，模板在 `prompts/qc.md`、`prompts/common_issues.md`；节点上的面板在 `comfy_nodes/web/qc_review.js` |
 | `GAComposeTemplate` | `compose` | `compose.py` |
 | `GASpriteSheet` | `slice_sheet`、`check_frames`、`save_preview`（本机处理，不调模型） | `sprite.py` |
+| `GASoundGenerate` | `router.sound`、`audio.decode`、`sound.requested_seconds` | `providers/elevenlabs_sfx.py`（`SoundProvider` 协议在 `providers/base.py`），解码在 `audio.py` |
+| `GASoundProcess` | `sound.render`（`audio.process` + `audio.measure`）、`audio.preview`；重做时 `_redo_source` 读 `.src.wav` | `audio.py`、`sound.py` |
+| `GASaveSound` | `sound.save_candidate`；定稿走 `save_asset.finalize_asset`（认 `.wav`，调 `sound.add_credits`） | `sound.py`；按钮在 `comfy_nodes/web/save_asset.js`（和保存资产共用）和 `save_sound.js` |
 | `GASaveAsset` | 直接写 PNG 和 `.json`；`clean_faint_alpha`；记录里有 `sheet` 时调 `sprite.process` 写对齐图和动图；定稿和另存是 `finalize_asset`、`copy_asset`，序列图定稿时调 `sprite.export_final` | 写文件的逻辑在节点里，清理在 `imaging.py`，复制图和记录的 `copy_with_record` 在 `assets.py`（和 `ga final` 共用） |
 
-节点之间传六种数据：`STRING`、`IMAGE`、`MASK`、`GA_STYLE`（风格卡对象）、`GA_REFS`（参考图列表，每张保留原始尺寸）、`GA_META`（随图流转的元数据字典）。ComfyUI 的 `IMAGE` 不带透明度，所以透明度单独放在 `MASK` 里并排传，约定 `mask = 1 - alpha`；少接一根 `mask` 线，透明背景就丢了。转换代码在 `comfy_nodes/tensors.py`。
+节点之间传七种数据：`STRING`、`IMAGE`、`MASK`、`GA_STYLE`（风格卡对象）、`GA_REFS`（参考图列表，每张保留原始尺寸）、`GA_META`（随图流转的元数据字典），以及音效用的 ComfyUI 自带类型 `AUDIO`（`{"waveform": [B, 声道, 样本数], "sample_rate"}`，和 numpy 的互转是 `tensors.py` 的 `audio_to_np` / `np_to_audio`，核心库只认单声道、44.1 kHz 的 numpy 数组）。ComfyUI 的 `IMAGE` 不带透明度，所以透明度单独放在 `MASK` 里并排传，约定 `mask = 1 - alpha`；少接一根 `mask` 线，透明背景就丢了。转换代码在 `comfy_nodes/tensors.py`。
 
 **调用云端模型的链路**
 
@@ -180,6 +183,19 @@ ComfyUI 的图不能成环，节点之间也只能顺着连线传数据。凡是
 - **修图、重出时的切法**：预设里存的切法可能是上次选的另一项的，`preset._sheet_from_record` 按这张图自己 `.json` 里的 `sheet` 填（`regen` 时连画布一起）；记录里有 `item` 时 `apply_item` 再按清单覆盖一次。
 - **模型表现**（需求方实测 6 张）：4、6、8 帧都能一次画对格子数，同一张图里各帧的人物和画风一致；炸开、走路、死亡画得出变化；**烧着的火这类循环晃动的东西画不好**，6 帧几乎一样。
 
+**短音效**（2026-12 应《三国守御录》的需求加的，需求原文见那个项目给的"音效生成流水线"；设计在 `docs/superpowers/specs/2026-12-10-sound-effects-design.md`）。走法和出图一样：清单选一条 → 扩写 → 出音效 → 本机处理 → 保存 → 修 / 定稿。
+
+- **为什么是 ElevenLabs 直连**：调研时（2026-12-10）比较过 aihubmix 转发（模型页有 Eleven SFX v3，但找不到接口文档和价格，授权是否随转发也说不清）、Stability 接口（每条 0.08 美元、最短 1 秒）、本机开源模型（这台 Mac 跑不跑得动没验证）。ElevenLabs 约 0.002 美元/秒、付费套餐可商用，条款写进了配置的 `license`。厂商、模型名、单价都只在配置里，`elevenlabs_sfx` 只是一种 provider 类型。
+- **出音效的厂商和出图的分开**：`SoundProvider` 是单独的协议，`registry.get_sound_provider` 单独实例化，`Router.sound` 复用 `_run`（按顺序尝试、每次记账，`kind="sound"`、`seconds`）。`config.is_sound_provider` 决定模型下拉怎么分：文字、出图节点的下拉里没有音效的模型组，`model_choices(sound=True)` 只给「出音效」节点用；`models.provider_models` 不去探音效厂商的 `/models`，`ga config check` 对它们只看密钥设没设、ffmpeg 在不在。
+- **最短 0.5 秒**：接口出不了更短的，所以 `requested_seconds` 向模型要 max(0.5, 目标 + 0.3) 秒（多 0.3 秒给找截断点留余地），估价、记账都按这个秒数。截短在本机做：`audio._quiet_cut` 先量窗口（目标 ±0.05 秒）里 5 毫秒能量最小的值，再在不超过它 4 倍的点里取离目标最近的。最初直接取能量最小的点，结果一路衰减的声音总是截在窗口最右边，偏长 0.05 秒。
+- **原始声音单独存**：每条候选旁边有 `.src.wav`。`ga fix` 和编辑器的「按处理参数重做这条」都是从它出发、用记录里的处理参数叠加这次的改动重新算，所以改几次都不会累积损失。处理参数（`audio.ProcessParams`）和判定线（`QCLimits`）记在 `.json` 的 `process.params`、`qc_limits`，命令行就是靠它们和编辑器算得一样。
+- **编辑器里的重做**：和「修这张」同一套机制。「本机处理」的 `audio`、`meta` 是按需读取的输入；`save_sound.js` 把「保存音效」最近保存的那条 wav 路径写进处理节点的 `source` 再排队，`check_lazy_status` 看到它就不向上游要，扩写和出音效都不运行，然后脚本立刻清空 `source`。`estimate.py` 也认这个：`source` 不为空时上游不计费。
+- **响度**：BS.1770 的 K 加权（两段双二阶滤波，系数按采样率用 RBJ 公式现算，参数和 pyloudnorm 一样）后对整条求均方，不分块、不门限，叫"短片段近似 LUFS"。0.15 秒不够标准的 400 毫秒分块，所以不能和别处测的 LUFS 比。滤波是逐样本的 Python 循环，几秒的声音要零点几秒，够用。
+- **扩写**：复用「提示词扩写」节点，`asset_type` 选 `sound_effect` 时 `expand_prompt` 改用 `prompts/expand_sfx.md`，输出英文提示词；接口没有反向提示词，模板要求把"不要什么"写成正面说法并进 prompt，negative 为空，也不把风格卡的 `positive` 原样拼上去（那是中文的）。
+- **清单**：`BriefItem.duration`，`asset_type` 是 `sound_effect` 的项必须写，0.1–4 秒（`_check_sound`）。选 item 时 `prompt_expand.js` 的 `applyDuration` 和命令行的 `preset._set_duration` 把它填进 `gen.duration`；`regen` 按记录里的 `duration` 填。
+- **命令行的分工**：`run`、`regen` 把预设交给 ComfyUI；`fix`、`qc`、`final`、`compare` 看到 `.wav` 就直接调 `sound.py`，不连 ComfyUI。结果在 `--json` 里是 `sounds`（不是 `images`）。
+- **定稿**：`assets.finalize` 和编辑器的 `finalize_asset` 都认 `.wav`；`sound.add_credits` 往定稿的 `.json` 写 `credits`（一行 `| 文件 | 来源 | 授权 |`），编辑器把它复制到剪贴板。`.src.wav` 和 `.preview.png` 不跟着拷；勾了"定稿后删除候选"时一起删。
+
 页面脚本里的纯函数（如 `buildState`、`selectedLines`、`mergeFeedback`、`menuLabel`）都 `export` 出来了，改动后可以在浏览器里用假的 `app` / `api` 模块加载脚本做验证。
 
 **想改 X，该动哪里**
@@ -194,6 +210,9 @@ ComfyUI 的图不能成环，节点之间也只能顺着连线传数据。凡是
 | 改风格卡的字段 | `style.py` 的 `StyleCard` |
 | 改描述清单的字段 | `briefs.py` 的 `BriefList` / `BriefItem`；接口在 `routes.py` 的 `briefs_items` |
 | 调整序列帧的画布、切法、检查的阈值 | `sprite.py` 的 `LAYOUTS`、`SOLID_ALPHA`、`SIZE_JUMP`；拼提示词的固定那段话在 `sheet_brief` |
+| 调整音效的处理默认值、质检判定线 | `audio.py` 的 `ProcessParams`、`QCLimits`（节点上的默认值在 `sound_process.py` 里，两处一起改） |
+| 调整音效扩写的写法 | `src/game_art/prompts/expand_sfx.md` |
+| 换出音效的厂商 | 新写一个 `SoundProvider`，在 `registry.get_sound_provider` 加分支，类型名加进 `config.SOUND_PROVIDER_TYPES` |
 | 调整质检的标准和问题的写法 | `src/game_art/prompts/qc.md`（序列帧是 `qc_sheet.md`）；共性问题的归并在 `prompts/common_issues.md` |
 | 改合成版式 | `examples/layouts/` 下的 YAML，不用改代码 |
 
@@ -234,6 +253,8 @@ ComfyUI 的图不能成环，节点之间也只能顺着连线传数据。凡是
 | 无缝贴图 | `ga run workflows/seamless_texture.json --set expand.brief=<描述>`（出图时 `transparent=false`，再过 `GAMakeSeamless`） |
 | 模板合成 | `ga run workflows/compose_template.json --set 'art.image=@upload{<图>}' --set 'compose.vars_json={"name":"萬"}'`（先按 `examples/fonts/README.md` 下载示例字体） |
 | 序列帧 | `ga run workflows/sprite_sheet.json --item hit_arrow`（清单默认是示例那份，换清单加 `--set expand.briefs_path=<清单>`）（单位的动作加 `--set ref.paths=<定稿图>`） |
+| 出一条音效 | `ga run --preset <sfx 预设.json> --item hit_1`（预设由 `workflows/sound_effect.json` 在编辑器里另存） |
+| 音效：本机修 / 重新质检 / 定稿 / 对照图 | `ga fix <候选.wav> --length 0.12 --gain -3`、`ga qc <候选.wav>`、`ga final <候选.wav>`、`ga compare <wav…>`（都不花钱，不连 ComfyUI） |
 | 重新切帧 | `ga slice <序列图> [--cols N --rows N --anchor center\|bottom --fps N --loop/--once --bg 颜色]`（本机处理，不花钱；不写的沿用 `.json` 里的） |
 | 只看补丁后的工作流 | `ga run <工作流> --set ... --dry-run`（不联网、不花钱） |
 | 按项目预设出一张 | `ga run --preset <预设.json> --item <id> [--max-cost 美元]` |
@@ -331,6 +352,8 @@ generate ──▶ qc ──▶ route ──┐ 还有没处理完的项：回�
 | 给了一张图，"做同风格的灯笼" | `ga run workflows/ref_to_asset.json --set ref.paths=<绝对路径> --set expand.brief=<描述> --json` |
 | "先看看风格" | `ga run workflows/style_samples.json --set expand.brief=<描述> --json` |
 | "做一个 6 帧的命中特效 / 走路动作" | 在描述清单里加一项序列帧（`cols`、`rows`、`anchor`、`loop`、`fps`、`frames`，格式见 `examples/briefs/sprite_demo.yaml`），**先给用户确认**，再用 `sprite_sheet` 的预设 `ga run --preset … --item …`；把预览动图路径和帧检查结果告诉用户。烧着的火这类一直晃动的不适合，直接说明 |
+| "出一个箭命中的音效" | 在项目的音效清单里加一项（`id`、`brief`、`duration`，格式见 `examples/sfx/briefs.yaml`），**先给用户确认**，再 `ga run --preset <sfx 预设> --item <id> --json`；把波形频谱图（`sounds[].preview`）、质检的 `fails` 和费用告诉用户。好不好听要用户自己听 |
+| "这条音效截短一点 / 小声点" | `ga fix <候选.wav> --length 0.12 --gain -3 --json`（不花钱） |
 | "这张序列图换成按脚底对齐 / 帧率改 8" | `ga slice <图> --anchor bottom --fps 8 --json`（不花钱） |
 | "把这张图做成牌面，字写'萬'" | `ga run workflows/compose_template.json --set 'art.image=@upload{<路径>}' --set 'compose.vars_json={"name":"萬"}' --json` |
 | "用 tower 预设出 archer_lv1" | `ga run --preset <项目>/art/common/workflows/tower.json --item archer_lv1 --json`，把图和带序号的问题列给用户 |
@@ -373,4 +396,5 @@ generate ──▶ qc ──▶ route ──┐ 还有没处理完的项：回�
 - **预算核算要求 ComfyUI 和命令行共用同一份配置**（同一个 `data_dir`），否则账本会分叉。
 - **模板合成的文字需要自备字体**：字体文件不随仓库分发。示例版式引用的思源宋体要先按 `examples/fonts/README.md` 下载，否则会报"字体文件不存在"。`font: default` 是 Pillow 自带字体，没有中文字形。
 - **序列帧不适合循环晃动的东西**（烧着的火、飘动的旗）：模型画出来的几帧几乎一样。序列图每格只有约 512 像素，细节比单张图少。只支持 2×2、3×2、4×2、2×3 四种排法。预览动图是 GIF，只有 256 色、时间精确到百分之一秒，只用来看动作，不是成品。
+- **音效最短只能向模型要 0.5 秒**，更短的靠本机截；每条至少按 0.5 秒计费。需要 ffmpeg 解码 mp3（`output_format` 改成 `pcm_44100` 就不用，但要 ElevenLabs 较高档的套餐）。响度是短片段近似值，不能和标准 LUFS 比。"好不好听"程序判断不了。
 - **本机模型只能用于文字类节点。**

@@ -20,7 +20,7 @@ from tests.conftest import write_cfg
 
 ALL = {"GAStyleCard", "GAReferenceImages", "GAPromptExpand", "GAReferenceAnalyze", "GACloudGenerate", "GACloudEdit",
        "GARemoveBackground", "GAMakeSeamless", "GAQCScore", "GAQCReview", "GAComposeTemplate", "GASaveAsset",
-       "GASpriteSheet"}
+       "GASpriteSheet", "GASoundGenerate", "GASoundProcess", "GASaveSound"}
 
 
 @pytest.fixture(autouse=True)

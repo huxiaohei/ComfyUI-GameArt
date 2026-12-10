@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from game_art.assets import read_record
 from game_art.briefs import load_briefs, parse_briefs
 from game_art.errors import GAError, InputError
 from game_art.paths import resolve_repo_path
@@ -61,6 +62,8 @@ def briefs_items(path: str = "", text: str = "") -> dict[str, Any]:
         if spec is not None:  # 序列帧的项：页面脚本据此填「序列帧」节点和出图的画布
             row["sheet"] = {"cols": spec.cols, "rows": spec.rows, "anchor": spec.anchor, "fps": spec.fps,
                             "loop": spec.loop, "size": i.canvas()}
+        if i.duration is not None:  # 音效的项：页面脚本据此填「出音效」节点的时长
+            row["duration"] = i.duration
         items.append(row)
     return {"items": items}
 
@@ -183,7 +186,9 @@ def register() -> bool:
             dest, replaced, removed = finalize_asset(
                 str(body.get("path") or ""), str(body.get("subfolder") or ""), str(body.get("name") or ""),
                 output_dir, cleanup=body.get("cleanup") is True)
-            return web.json_response({"saved": str(dest), "replaced": replaced, "removed": removed})
+            credits = read_record(dest).get("credits") if dest.suffix.lower() == ".wav" else None
+            return web.json_response({"saved": str(dest), "replaced": replaced, "removed": removed,
+                                      "credits": credits})
         except GAError as e:
             return web.json_response({"error": e.message}, status=400)
         except ValueError:

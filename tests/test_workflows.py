@@ -12,12 +12,13 @@ from game_art.paths import REPO_ROOT, resolve_repo_path
 
 WF_DIR = REPO_ROOT / "workflows"
 NAMES = ["text_to_asset", "text_to_asset_qc", "ref_to_asset", "style_samples", "compose_template",
-         "seamless_texture", "sprite_sheet"]
+         "seamless_texture", "sprite_sheet", "sound_effect"]
 WORKFLOW_FILES = [WF_DIR / f"{n}.json" for n in NAMES]
 BUILTINS: dict[str, Any] = {
     "LoadImage": {"required": {"image": ("STRING",)}, "returns": ("IMAGE", "MASK")},
     "PreviewAny": {"required": {"source": ("*",)}, "returns": ("STRING",)},  # ComfyUI 自带：把任意值显示成文字
     "PreviewImage": {"required": {"images": ("IMAGE",)}, "returns": ()},  # ComfyUI 自带：预览图像
+    "PreviewAudio": {"required": {"audio": ("AUDIO",)}, "returns": ("AUDIO",)},  # ComfyUI 自带：试听
 }
 
 
@@ -112,6 +113,14 @@ def test_expected_structure() -> None:
     c = load_workflow(WF_DIR / "compose_template.json")
     assert c["compose"]["inputs"]["vars_json"] == '{"name": "萬"}'
     assert c["compose"]["inputs"]["art"] == ["art", 0]
+
+
+def test_sound_effect_structure() -> None:
+    t = load_workflow(WF_DIR / "sound_effect.json")
+    assert [t[k]["class_type"] for k in ("style", "expand", "gen", "proc", "save", "listen")] == [
+        "GAStyleCard", "GAPromptExpand", "GASoundGenerate", "GASoundProcess", "GASaveSound", "PreviewAudio"]
+    assert t["expand"]["inputs"]["asset_type"] == "sound_effect"
+    assert t["save"]["inputs"]["source"] == ["proc", 1]
 
 
 def test_sprite_sheet_structure() -> None:

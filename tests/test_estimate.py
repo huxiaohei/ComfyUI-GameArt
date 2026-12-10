@@ -47,3 +47,17 @@ def test_fix_and_qc_modes_skip_upstream() -> None:
     assert estimate_cost(wf, SETTINGS) == round(VIS, 4)
     wf["qc"]["inputs"]["fix"] = json.dumps({"file": "/x.png", "resize": True})
     assert estimate_cost(wf, SETTINGS) == 0.0
+
+
+def test_sound_effect_by_requested_seconds() -> None:
+    raw = (Path(__file__).resolve().parents[1] / "workflows" / "sound_effect.json").read_text(encoding="utf-8")
+    wf: dict[str, Any] = json.loads(raw)
+    s = Settings.model_validate({**SETTINGS.model_dump(), "profiles": {**SETTINGS.model_dump()["profiles"],
+                                                                       "sound": ["e:sfx"]},
+                                 "pricing": {**SETTINGS.model_dump()["pricing"], "e:sfx": {"per_second": 0.002}}})
+    wf["gen"]["inputs"]["duration"] = 0.15  # 最短向模型要 0.5 秒
+    assert estimate_cost(wf, s) == round(TXT + 0.001, 4)
+    wf["gen"]["inputs"]["duration"] = 1.0  # 要 1.3 秒
+    assert estimate_cost(wf, s) == round(TXT + 0.0026, 4)
+    wf["proc"]["inputs"]["source"] = "/x/hit_1_00001.wav"  # 重做：扩写和出音效都不跑
+    assert estimate_cost(wf, s) == 0.0

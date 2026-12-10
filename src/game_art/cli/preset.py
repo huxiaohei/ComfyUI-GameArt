@@ -11,6 +11,9 @@
 | regen     | 采纳并重新生成       | expand.brief / item、expand.feedback 追加选中的问题 |
 | qc        | 质检这张             | qc.fix = {"file": 图的完整路径, "qc": true} |
 
+音效的预设（sound_effect 生成的）节点叫 expand / gen / proc / save：run --item 另外把清单的时长填进 gen.duration；
+regen 同样经由 ComfyUI 重出。音效的 fix / qc / final 不经过 ComfyUI，在本机直接算（见 game_art.sound）。
+
 fix / regen 的结果存到候选图所在的文件夹，名字沿用候选图去掉编号的部分，编号由「保存资产」接着往下排。
 """
 from __future__ import annotations
@@ -29,7 +32,7 @@ from game_art.paths import resolve_repo_path
 from game_art.steps import feedback_lines
 
 EXPAND, QC, SAVE = "expand", "qc", "save"
-SHEET, GEN = "sheet", "gen"
+SHEET, GEN, PROC = "sheet", "gen", "proc"
 SHEET_KEYS = ("cols", "rows", "anchor", "fps", "loop")
 FIX_LEVELS = ("high", "medium", "low", "跟随配置")
 FIDELITY_LEVELS = ("high", "low", "跟随配置")
@@ -73,12 +76,23 @@ def apply_item(wf: dict[str, Any], item: str) -> None:
         expand["asset_type"] = asset_type
     if SAVE in wf:
         wf[SAVE]["inputs"]["name"] = chosen.id
+    if chosen.duration is not None:
+        _set_duration(wf, chosen.duration)
     spec = chosen.sheet()
     if spec is not None:
         # 序列帧的项：切法填进「序列帧」节点，画布按排法自动定
         apply_sheet(wf, spec)
         if GEN in wf and "size" in wf[GEN]["inputs"]:
             wf[GEN]["inputs"]["size"] = chosen.canvas()
+
+
+def _set_duration(wf: dict[str, Any], duration: float) -> None:
+    """音效的项：时长填进「出音效」节点。"""
+    if GEN not in wf or wf[GEN].get("class_type") != "GASoundGenerate":
+        raise InputError("preset_node_missing", (
+            "这一项是音效，但预设里没有 gen 节点（出音效）。音效的预设要由 sound_effect 工作流另存"),
+            {"available": list(wf)})
+    wf[GEN]["inputs"]["duration"] = duration
 
 
 def apply_sheet(wf: dict[str, Any], spec: sprite.SheetSpec) -> None:
@@ -177,7 +191,14 @@ def prepare_regen(wf: dict[str, Any], png: Path, record: dict[str, Any], issues:
     if not brief:
         raise InputError("no_brief", f"这张图的记录里没有描述（brief），不知道该画什么：{assets.record_path(png)}")
     expand.update(brief=brief, item=item, feedback="\n".join(regen_feedback(record, issues, notes, reset=reset)))
-    node(wf, QC, "质检结果")["fix"] = ""
+    if record.get("kind") == "sound":
+        duration = record.get("duration")
+        if isinstance(duration, int | float) and duration > 0:
+            _set_duration(wf, float(duration))
+        if PROC in wf:
+            wf[PROC]["inputs"]["source"] = ""  # 整条重出，不是本机重做
+    else:
+        node(wf, QC, "质检结果")["fix"] = ""
     _save_next_to(wf, png)
     return wf
 

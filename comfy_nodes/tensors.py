@@ -72,3 +72,27 @@ def tensors_to_pils(image: torch.Tensor, mask: torch.Tensor | None = None) -> li
         rgba.putalpha(alpha)
         out.append(rgba)
     return out
+
+
+# ---------------------------------------------------------------- AUDIO
+# ComfyUI 的 AUDIO 是 {"waveform": torch.float32 [B, 声道, 样本数], "sample_rate": int}。
+# 核心库（game_art.audio）用 numpy 一维数组（单声道），两边在这里互转。
+def audio_to_np(audio: dict[str, Any]) -> tuple[npt.NDArray[np.float32], int]:
+    """AUDIO → （单声道的 numpy 数组，采样率）。多声道取平均，多条只取第一条。"""
+    try:
+        wave_t, sr = audio["waveform"], int(audio["sample_rate"])
+    except (KeyError, TypeError, ValueError) as e:
+        raise InputError("bad_audio", "接进来的不是声音（需要 ComfyUI 的 AUDIO）") from e
+    arr = wave_t.detach().cpu().float().numpy()
+    if arr.ndim == 3:
+        arr = arr[0]
+    if arr.ndim == 2:
+        arr = arr.mean(axis=0)
+    out: npt.NDArray[np.float32] = np.ascontiguousarray(arr.reshape(-1), dtype=np.float32)
+    return out, sr
+
+
+def np_to_audio(x: npt.NDArray[np.float32], sample_rate: int) -> dict[str, Any]:
+    """单声道的 numpy 数组 → AUDIO（[1, 1, 样本数]）。"""
+    return {"waveform": torch.from_numpy(np.ascontiguousarray(x, dtype=np.float32)).reshape(1, 1, -1),
+            "sample_rate": int(sample_rate)}

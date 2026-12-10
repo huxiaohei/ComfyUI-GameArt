@@ -17,12 +17,12 @@ from typing import TYPE_CHECKING, Any
 import typer
 from PIL import Image
 
-from game_art import assets, imaging, sprite
+from game_art import assets, audio, imaging, sound, sprite
 from game_art.cli import preset
 from game_art.comfy.client import ComfyClient
 from game_art.comfy.editor import to_editor_graph
 from game_art.comfy.workflow import apply_sets, find_uploads, load_workflow
-from game_art.config import load_settings
+from game_art.config import is_sound_provider, load_settings
 from game_art.errors import BudgetExceeded, GAError, InputError
 from game_art.estimate import estimate_cost
 from game_art.ledger import Ledger
@@ -128,6 +128,10 @@ def config_check(as_json: bool = typer.Option(False, "--json", help="stdout 输�
                 var = cfg.base_url_env if e.code == "missing_base_url" else cfg.api_key_env
                 add(label, False, e.message, f"设置环境变量 {var}，或写入 {settings.config_dir / '.env'}")
                 continue
+            if is_sound_provider(settings, name):
+                # 音效厂商没有模型列表接口；不为了检查去出一条（要花钱），只确认密钥已经设了
+                add(label, True, f"已设置密钥 {cfg.api_key_env}（是否有效要出一条才知道）")
+                continue
             kind, msg, upstream_models = probe_models(base_url, key)
             if kind == "ok":
                 wanted = sorted({t.model for ts in settings.profiles.values() for t in ts if t.provider == name})
@@ -147,6 +151,12 @@ def config_check(as_json: bool = typer.Option(False, "--json", help="stdout 输�
                 add(label, False, msg, f"检查 {cfg.api_key_env} 的值是否正确")
             else:
                 add(label, False, f"{base_url}/models {msg}", "检查网络与 base_url", kind="upstream")
+        if any(is_sound_provider(settings, t.provider) and str(t.params.get("output_format", "mp3")).startswith("mp3")
+               for ts in settings.profiles.values() for t in ts):
+            try:
+                add("ffmpeg", True, f"找到 {audio.find_ffmpeg(settings.ffmpeg)}（解码 mp3 音效用）")
+            except InputError as e:
+                add("ffmpeg", False, e.message, "brew install ffmpeg，或在 config.yaml 里写 ffmpeg: <完整路径>")
         client = ComfyClient(settings.comfy_url, timeout=10)
         if not client.ping():
             add("ComfyUI", False, f"无法连接 {settings.comfy_url}", "启动 ComfyUI，或修改配置中的 comfy_url",
@@ -329,6 +339,43 @@ def _image_row(png: Path, threshold: float | None = None) -> dict[str, Any]:
     return row
 
 
+def _sound_row(wav: Path) -> dict[str, Any]:
+    """一条音效的结果：路径、预览图、质检（合格与否、不合格的几条、各项数字）、估算费用。"""
+    try:
+        record = assets.read_record(wav)
+    except InputError:
+        record = {}
+    raw = record.get("qc")
+    qc: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    return {"kind": "sound", "path": str(wav), "record": str(assets.record_path(wav)),
+            "preview": str(sound.preview_of(wav)), "source": str(sound.source_of(wav)), "ok": qc.get("ok"),
+            "fails": qc.get("fails") or [], "metrics": qc.get("metrics") or {}, "prompt": record.get("prompt"),
+            "cost": record.get("cost")}
+
+
+def _print_sound(r: dict[str, Any]) -> None:
+    m = r["metrics"]
+    verdict = "未质检" if r["ok"] is None else ("合格" if r["ok"] else "不合格")
+    typer.echo(f"{r['path']}（{verdict}）")
+    if m:
+        typer.echo(f"  时长 {m.get('duration_s')} 秒（清单 {m.get('target_s')}），"
+                   f"开头空当 {m.get('lead_silence_ms')} 毫秒，峰值 {m.get('peak_db')} dB，"
+                   f"响度 {m.get('loudness')}，削波 {m.get('clipped_samples')}，"
+                   f"前 0.1 秒能量 {m.get('early_energy_pct')}%")
+    for i, f in enumerate(r["fails"], 1):
+        typer.echo(f"  {i}. {f}")
+    typer.echo(f"  波形频谱图：{r['preview']}")
+
+
+def _report_sounds(rows: list[dict[str, Any]], cost: float, as_json: bool, extra: dict[str, Any] | None = None) -> None:
+    if as_json:
+        _emit_json({"ok": True, "cost": cost, "sounds": rows, **(extra or {})})
+        return
+    for r in rows:
+        _print_sound(r)
+    typer.echo(f"本次估算花费 {cost:.4f} 美元")
+
+
 def _sheet_row(png: Path, record: dict[str, Any]) -> dict[str, Any] | None:
     """序列图多报几样：对齐后的整图和预览动图在哪、每帧多大、帧检查的结果。"""
     sheet = record.get("sheet")
@@ -377,8 +424,12 @@ def _print_rows(rows: list[dict[str, Any]], cost: float) -> None:
 
 def _report_images(prompt_id: str, tag: str, pngs: list[Path], wf: dict[str, Any], as_json: bool,
                    extra: dict[str, Any] | None = None) -> None:
-    rows = [_image_row(p, _threshold(wf)) for p in pngs]
     cost = _spent(tag)
+    if pngs and all(sound.is_sound(p) for p in pngs):
+        _report_sounds([_sound_row(p) for p in pngs], cost, as_json,
+                       {"prompt_id": prompt_id, "tag": tag, **(extra or {})})
+        return
+    rows = [_image_row(p, _threshold(wf)) for p in pngs]
     if as_json:
         _emit_json({"ok": True, "prompt_id": prompt_id, "tag": tag, "cost": cost, "images": rows, **(extra or {})})
     else:
@@ -418,7 +469,7 @@ def _run_preset(client: ComfyClient, wf: dict[str, Any], preset_path: Path, *, t
     pngs = preset.saved_files(entry)
     if not pngs:
         raise InputError("nothing_saved", (
-            "这次运行没有保存任何图片：确认预设里有「保存资产」节点、ComfyUI 里的节点是最新的"))
+            "这次运行没有保存任何结果：确认预设里有「保存资产」或「保存音效」节点、ComfyUI 里的节点是最新的"))
     _mark_preset(pngs, preset_path)
     _report_images(prompt_id, tag, pngs, wf, as_json, extra)
 
@@ -498,7 +549,7 @@ DRY_RUN_OPT = typer.Option(False, "--dry-run", help="只打印要提交的工作
 
 def _load_for(image: Path, preset_opt: Path | None) -> tuple[Path, dict[str, Any], Path, ComfyClient,
                                                              dict[str, Any]]:
-    png = assets.checked_asset(image)
+    png = assets.checked_asset(image, assets.SUFFIXES)
     record = assets.read_record(png)
     preset_path = _resolve_preset(preset_opt, record, png)
     client = ComfyClient(load_settings().comfy_url)
@@ -521,11 +572,37 @@ def fix(
     timeout: float = TIMEOUT_OPT,
     max_cost: float | None = MAX_COST_OPT,
     dry_run: bool = DRY_RUN_OPT,
+    start: float | None = typer.Option(None, "--start", help="只对音效：去掉开头静音以后再截掉开头多少毫秒"),
+    length: float | None = typer.Option(None, "--length", help="只对音效：截到多少秒（在附近找安静的地方截）"),
+    gain: float | None = typer.Option(None, "--gain", help="只对音效：音量加减多少 dB（6 dB 约响一倍）"),
+    pitch: float | None = typer.Option(None, "--pitch", help="只对音效：变调多少半音（长度会跟着变）"),
+    fade_in: float | None = typer.Option(None, "--fade-in", help="只对音效：淡入多少毫秒"),
+    fade_out: float | None = typer.Option(None, "--fade-out", help="只对音效：淡出多少毫秒"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """在原图上修（对应编辑器的「修这张」）：只修选中的细节类问题（最多 3 条）和补充，其余基本保留。
-    结果存为下一个编号的新候选，原图不动；修完自动质检一次。"""
+    结果存为下一个编号的新候选，原图不动；修完自动质检一次。
+    音效（.wav）在本机修，不花钱、不用开 ComfyUI：用 --start / --length / --gain / --pitch / --fade-in / --fade-out，
+    从这条的原始声音按原来的处理参数加上这些改动重新算，存成下一个编号。"""
     def body() -> None:
+        ops = {k: v for k, v in (("trim_start_ms", start), ("length", length), ("gain_db", gain), ("pitch", pitch),
+                                 ("fade_in_ms", fade_in), ("fade_out_ms", fade_out)) if v is not None}
+        if sound.is_sound(image):
+            image_only = [flag for flag, v in (("--issue", issues), ("--note", notes), ("--refs", refs),
+                                                ("--edit-profile", edit_profile), ("--edit-model", edit_model),
+                                                ("--quality", quality), ("--fidelity", fidelity)) if v]
+            if image_only:
+                raise InputError("bad_option", f"{'、'.join(image_only)} 只对图片有用；音效用 --start / --length / "
+                                               "--gain / --pitch / --fade-in / --fade-out")
+            if dry_run:
+                _err("音效在本机修，不花钱")
+                return
+            new = sound.fix_file(image, ops)
+            _report_sounds([_sound_row(new)], 0.0, as_json, {"from": str(Path(image).expanduser().resolve())})
+            return
+        if ops:
+            raise InputError("bad_option",
+                             "--start / --length / --gain / --pitch / --fade-in / --fade-out 只对音效（.wav）有用")
         png, record, preset_path_, client, wf = _load_for(image, preset_path)
         wf = preset.prepare_fix(wf, png, record, issues, notes, with_refs=refs, edit_profile=edit_profile,
                                 edit_model=edit_model, quality=quality, fidelity=fidelity)
@@ -568,8 +645,14 @@ def qc(
     dry_run: bool = DRY_RUN_OPT,
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """按这张图 .json 里的描述和预设的风格卡重新质检，结果写回 .json 的 qc。不出图、不改图。"""
+    """按这张图 .json 里的描述和预设的风格卡重新质检，结果写回 .json 的 qc。不出图、不改图。
+    音效（.wav）在本机量指标（时长、开头空当、峰值、削波、响度），重画波形频谱图，不花钱、不用开 ComfyUI。"""
     def body() -> None:
+        if sound.is_sound(image):
+            wav = assets.checked_asset(image, (".wav",))
+            sound.requalify(wav)
+            _report_sounds([_sound_row(wav)], 0.0, as_json)
+            return
         png, record, preset_path_, client, wf = _load_for(image, preset_path)
         wf = preset.prepare_qc(wf, png)
         tag = _new_tag("qc")
@@ -600,8 +683,23 @@ def final(
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """定稿（对应编辑器的「保存为定稿」）：把图和 .json 拷成同目录下的 <name>.png / <name>.json。候选图不删。不花钱。
+    音效（.wav）定稿成 <name>.wav / <name>.json，并给出能贴进游戏 audio/CREDITS.md 的一行（也写进 .json 的 credits）。
     序列图另存对齐后的整图 <name>.frames.png 和帧信息 <name>.frames.json（帧数、每帧宽高、对齐点、帧率、是否循环）。"""
     def body() -> None:
+        if sound.is_sound(image):
+            if split or layout != "grid":
+                raise InputError("bad_option", "--layout 和 --split 只对序列图有用")
+            wav = assets.checked_asset(image, (".wav",))
+            dest, backup, credits = sound.finalize(wav, name or assets.base_name(wav), force=force)
+            if as_json:
+                _emit_json({"ok": True, "path": str(dest), "record": str(assets.record_path(dest)), "from": str(wav),
+                            "backup": str(backup) if backup else None, "cost": 0.0, "credits": credits})
+            else:
+                typer.echo(str(dest))
+                typer.echo(f"贴进 CREDITS.md 的一行：\n{credits}")
+                if backup:
+                    _err(f"旧定稿已备份到 {backup}")
+            return
         png = assets.checked_asset(image)
         spec = sprite.spec_from_record(assets.read_record(png))
         if spec is None and (split or layout != "grid"):
@@ -619,6 +717,26 @@ def final(
                 typer.echo(str(path))
             if backup:
                 _err(f"旧定稿已备份到 {backup}")
+
+    _guarded(as_json, body)
+
+
+# ---------------------------------------------------------------- compare（音效对照图）
+@app.command("compare")
+def compare(
+    files: list[Path] = typer.Argument(..., help="几条音效候选（.wav，旁边要有同名 .json）"),
+    out: Path | None = typer.Option(None, "--out", help="对照图存到哪里，默认是第一条旁边的 <名>_compare.png"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """把几条音效的波形频谱图竖着拼成一张对照图，给听不了声音的人比较。本机处理，不花钱。"""
+    def body() -> None:
+        wavs = [assets.checked_asset(f, (".wav",)) for f in files]
+        dest = (out or wavs[0].with_name(f"{assets.base_name(wavs[0])}_compare.png")).expanduser()
+        sound.compare_image(wavs).save(dest, format="PNG")
+        if as_json:
+            _emit_json({"ok": True, "path": str(dest), "files": [str(w) for w in wavs], "cost": 0.0})
+        else:
+            typer.echo(str(dest))
 
     _guarded(as_json, body)
 

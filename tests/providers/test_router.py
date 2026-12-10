@@ -8,7 +8,7 @@ from PIL import Image
 from game_art.config import Pricing, Settings, Target
 from game_art.errors import InputError, UpstreamError
 from game_art.ledger import Ledger
-from game_art.providers.base import ChatResult, ImageRequest, ImageResult, Message
+from game_art.providers.base import ChatResult, ImageRequest, ImageResult, Message, SoundRequest, SoundResult
 from game_art.providers.router import Router
 
 
@@ -234,3 +234,33 @@ def test_image_usage_tokens_recorded_in_ledger(tmp_path: pathlib.Path) -> None:
     assert (e[0]["input_tokens"], e[0]["output_tokens"], e[0]["images"]) == (50, 1056, 1)
     assert e[0]["cost"] == pytest.approx(0.04)  # 只配了 per_image：费用不变
     assert (e[1]["input_tokens"], e[1]["output_tokens"]) == (0, 0)
+
+
+class FakeSound:
+    def __init__(self, name: str, behaviors: list[Any]) -> None:
+        self.name = name
+        self.behaviors = list(behaviors)
+        self.calls: list[SoundRequest] = []
+
+    def sound(self, req: SoundRequest, *, model: str) -> SoundResult:
+        self.calls.append(req)
+        b = self.behaviors.pop(0)
+        if isinstance(b, Exception):
+            raise b
+        return cast(SoundResult, b)
+
+
+def test_sound_falls_back_and_records_seconds(tmp_path: pathlib.Path) -> None:
+    ok = SoundResult(data=b"x", format="mp3_44100_128", seconds=0.5)
+    sounds = {"a": FakeSound("a", [e429()]), "b": FakeSound("b", [ok])}
+    s = Settings(profiles={"sound": [Target(provider="a", model="m"),
+                                     Target(provider="b", model="m", params={"prompt_influence": 0.6})]},
+                 pricing={"b:m": Pricing(per_second=0.002)}, comfy_root=tmp_path, config_dir=tmp_path,
+                 data_dir=tmp_path)
+    r = Router(s, Ledger(tmp_path / "ledger.jsonl", s.pricing), sound_factory=lambda _s, n: sounds[n])
+    res, tgt = r.sound("sound", SoundRequest(prompt="p", duration=0.5), tag="t")
+    assert tgt.provider == "b" and res.data == b"x"
+    assert sounds["b"].calls[0].params == {"prompt_influence": 0.6}
+    es = entries(tmp_path)
+    assert [e["kind"] for e in es] == ["sound", "sound"] and [e["ok"] for e in es] == [False, True]
+    assert es[1]["seconds"] == 0.5 and es[1]["cost"] == pytest.approx(0.001)

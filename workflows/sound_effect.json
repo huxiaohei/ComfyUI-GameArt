@@ -1,0 +1,114 @@
+{
+  "style": {
+    "class_type": "GAStyleCard",
+    "inputs": {
+      "path": "@repo/examples/sfx/style_card.yaml"
+    },
+    "_meta": {
+      "title": "风格卡"
+    }
+  },
+  "expand": {
+    "class_type": "GAPromptExpand",
+    "inputs": {
+      "brief": "",
+      "asset_type": "sound_effect",
+      "profile": "text",
+      "style": [
+        "style",
+        0
+      ],
+      "briefs_path": "@repo/examples/sfx/briefs.yaml",
+      "item": "",
+      "feedback": "",
+      "tag": "",
+      "reuse": true
+    },
+    "_meta": {
+      "title": "提示词扩写"
+    }
+  },
+  "gen": {
+    "class_type": "GASoundGenerate",
+    "inputs": {
+      "prompt": [
+        "expand",
+        0
+      ],
+      "duration": 0.3,
+      "seed": -1,
+      "profile": "sound",
+      "meta": [
+        "expand",
+        2
+      ],
+      "tag": ""
+    },
+    "_meta": {
+      "title": "出音效"
+    }
+  },
+  "proc": {
+    "class_type": "GASoundProcess",
+    "inputs": {
+      "audio": [
+        "gen",
+        0
+      ],
+      "meta": [
+        "gen",
+        1
+      ],
+      "trim_start_ms": 0,
+      "length": 0,
+      "gain_db": 0,
+      "pitch": 0,
+      "fade_in_ms": 2,
+      "fade_out_ms": 8,
+      "loudness": -16,
+      "normalize": true,
+      "peak_db": -1,
+      "silence_db": -50,
+      "max_diff": 0.1,
+      "max_lead_ms": 5,
+      "source": ""
+    },
+    "_meta": {
+      "title": "本机处理"
+    }
+  },
+  "save": {
+    "class_type": "GASaveSound",
+    "inputs": {
+      "audio": [
+        "proc",
+        0
+      ],
+      "source": [
+        "proc",
+        1
+      ],
+      "meta": [
+        "proc",
+        2
+      ],
+      "subfolder": "game_art/sfx",
+      "name": "sfx"
+    },
+    "_meta": {
+      "title": "保存音效"
+    }
+  },
+  "listen": {
+    "class_type": "PreviewAudio",
+    "inputs": {
+      "audio": [
+        "proc",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "试听"
+    }
+  }
+}

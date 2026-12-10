@@ -8,7 +8,7 @@ from typing import Any
 
 import requests
 
-from .config import Settings, model_choices
+from .config import Settings, is_sound_provider, model_choices
 from .errors import GAError
 
 CACHE_FILE = "models_cache.json"
@@ -101,9 +101,12 @@ def provider_models(settings: Settings, provider: str, *, refresh: bool = False)
 
 
 def all_model_choices(settings: Settings) -> list[str]:
-    """"模型"下拉的全部选项：配置里的（模型组 + 用到的模型）在前，各服务商提供的全部模型在后。"""
+    """"模型"下拉的全部选项：配置里的（模型组 + 用到的模型）在前，各服务商提供的全部模型在后。
+    只出音效的厂商不在这里（它们没有模型列表接口，音效节点用 model_choices(settings, sound=True)）。"""
     out = model_choices(settings)
     for name, cfg in settings.providers.items():
+        if is_sound_provider(settings, name):
+            continue
         listed = provider_models(settings, name)
         out += [f"{name}:{m}" for m in sorted({*listed, *cfg.unlisted_models})]
     return list(dict.fromkeys(out))
