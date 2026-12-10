@@ -469,3 +469,18 @@ def test_config_check_sound_provider_needs_key_and_ffmpeg(tmp_path: Path, monkey
     assert "✓ provider el：已设置密钥 EL_KEY" in r.stdout and "✗ ffmpeg" in r.stdout
     assert "secret-el" not in r.stdout + r.stderr
     assert not any("el.test" in str(c.request.url) for c in responses.calls)  # 不去探模型列表
+
+
+def test_comfy_export_editor_only_with_sets_and_out(stub_comfy: type[StubComfy], tmp_path: Path) -> None:
+    src = tmp_path / "wfs"
+    src.mkdir()
+    for name in ("a", "b"):
+        (src / f"{name}.json").write_text(json.dumps({"n1": {"class_type": "X", "inputs": {"v": "@repo/q"}}}))
+    dest = tmp_path / "proj" / "sfx.json"
+    r = runner.invoke(cli.app, ["comfy", "export-editor", "--src", str(src), "--only", "b",
+                                "--set", "n1.v=/proj/card.yaml", "--out", str(dest), "--json"])
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.stdout)["written"] == [str(dest)] and not (src / "editor").exists()
+    assert json.loads(dest.read_text(encoding="utf-8"))["nodes"][0]["widgets_values"] == ["/proj/card.yaml"]
+    assert runner.invoke(cli.app, ["comfy", "export-editor", "--src", str(src), "--only", "zzz"]).exit_code == 3
+    assert runner.invoke(cli.app, ["comfy", "export-editor", "--src", str(src), "--out", str(dest)]).exit_code == 2

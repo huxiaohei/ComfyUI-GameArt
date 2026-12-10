@@ -245,23 +245,39 @@ def comfy_install(
 @comfy_app.command("export-editor")
 def comfy_export_editor(
     src: Path | None = typer.Option(None, "--src", help="API 格式工作流目录，默认仓库 workflows/"),
+    only: str | None = typer.Option(None, "--only", help="只转这一个工作流（文件名不带 .json，如 sound_effect）"),
+    sets: list[str] = typer.Option([], "--set", help=(
+        "转之前先改几个输入：<节点>.<输入>=<值>，可重复。和 --only 一起用，给项目生成自己的预设")),
+    out: Path | None = typer.Option(None, "--out", help="和 --only 一起用：写到这个文件，而不是 <src>/editor/"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """把 API 格式工作流转换成编辑器能打开的图格式，写入 <src>/editor/（需要 ComfyUI 在运行）。"""
+    """把 API 格式工作流转换成编辑器能打开的图格式，写入 <src>/editor/（需要 ComfyUI 在运行）。
+    加 --only、--set、--out 可以直接生成一份项目的预设，例如把风格卡、清单和保存位置换成项目自己的。"""
+    if (sets or out is not None) and only is None:
+        raise typer.BadParameter("--set 和 --out 要和 --only 一起用：一次只给一个工作流改输入、指定位置")
+
     def body() -> None:
         src_dir = src.expanduser() if src else REPO_ROOT / "workflows"
         files = sorted(src_dir.glob("*.json"))
+        if only is not None:
+            names = [f.stem for f in files]
+            files = [f for f in files if f.stem == only]
+            if not files:
+                raise InputError("workflow_not_found",
+                                 f"{src_dir} 下没有 {only}.json，可用：{', '.join(names) or '（无）'}",
+                                 {"available": names})
         if not files:
             raise InputError("workflow_not_found", f"{src_dir} 下没有 .json 工作流")
         info = ComfyClient(load_settings().comfy_url).object_info()
         out_dir = src_dir / EDITOR_DIR
-        out_dir.mkdir(parents=True, exist_ok=True)
         written: list[str] = []
         for f in files:
             load_workflow(f)  # 校验是 API 格式
             raw: dict[str, Any] = json.loads(f.read_text(encoding="utf-8"))  # 保留 @repo/ 前缀，节点会自行解析
+            raw = apply_sets(raw, sets)
             graph = to_editor_graph(raw, info, f.stem)
-            dest = out_dir / f.name
+            dest = out.expanduser() if out is not None else out_dir / f.name
+            dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(json.dumps(graph, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             written.append(str(dest))
         if as_json:
