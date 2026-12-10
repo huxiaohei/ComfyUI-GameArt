@@ -1,13 +1,18 @@
 # CLAUDE.md
 
-给 Claude 和其他 AI 工具的工作说明。[README.md](README.md) 只讲怎么使用；干活的规矩、实现原理、代码导读和扩展方法都在这里。
+给 Claude 和其他 AI 工具的工作说明。[README.md](README.md) 是门面，`docs/guide/` 讲怎么使用；干活的规矩、实现原理、代码导读和扩展方法都在这里。
+
+## 项目名
+
+项目叫 **Galley**（2026-12 由 ComfyUI-GameArt 改名，取印刷"校样"的意思）。对外的地方用 Galley：仓库名、README、`pyproject.toml` 的项目名、ComfyUI 节点菜单里的分类（`comfy_nodes/common.py` 的 `CATEGORY`）。代码里的名字**不改**：包名 `game_art`、命令 `ga`、配置目录 `~/.game_art`、节点类前缀 `GA`、编辑器侧边栏的 `game_art/`、临时目录 `game_art_*`、接口前缀 `/game_art/`。已有的预设、配置和账本都靠它们。
 
 ## 文档分工
 
-- **README 只写怎么用**，控制在 400 行以内，不写实现细节。
+- **README 只做门面**：是什么、为什么、功能、快速开始、最常用的几条用法、文档索引。控制在 200 行以内，不展开讲每个节点和每条命令（2026-12 仓库主人嫌原来太长）。
+- **详细用法写在 `docs/guide/`**：`workflows.md`（每个工作流做什么、节点怎么连、默认设置；新增或改了工作流要更新）、`editor.md`（编辑器里的每个节点、序列帧、模板合成）、`cli.md`（全部命令、预设、批量、退出码）、`sound.md`（音效）、`config.md`（配置）、`faq.md`（常见问题）。不写实现细节。
 - **实现原理、代码导读、扩展方法写在本文件。**
 - 每个功能在 `examples/` 下保留一份对应的配置或描述示例（配置、风格卡、描述清单、标准风格图、合成版式、批量清单）。风格卡、描述清单和标准风格图是配套的一组，取自《三国守御录》项目的 `art/style/`，那边定稿有变化时这里要跟着换，README 的"示例文件"表里要列出来。
-- 新增功能时三处一起更新：用法进 README，原理进本文件，示例进 `examples/`。
+- 新增功能时三处一起更新：用法进 `docs/guide/` 对应的那篇（README 的功能列表、工作流表视情况加一行），原理进本文件，示例进 `examples/`。
 
 ## 提交
 
@@ -32,7 +37,7 @@ uv run ruff check
 - ComfyUI 侧边栏里的 `game_art/` 就是链接到 `workflows/editor/` 的，使用者在编辑器里存的工作现场也会落在这里，所以整个目录不提交。
 - 改了 Python 代码要重启 ComfyUI 才生效；改了 `comfy_nodes/web/` 下的脚本刷新页面即可。改完要提醒使用者。
 - 节点的说明文字（`DESCRIPTION`、`tooltip`）是写给不懂技术的美术和策划看的，用大白话。
-- 新增节点：在 `comfy_nodes/nodes/` 新建文件，并加进 `comfy_nodes/nodes/__init__.py` 的注册表；用法写进 README，对应的核心代码登记到本文件的"节点对应的核心代码"表里。
+- 新增节点：在 `comfy_nodes/nodes/` 新建文件，并加进 `comfy_nodes/nodes/__init__.py` 的注册表；用法写进 `docs/guide/editor.md`，对应的核心代码登记到本文件的"节点对应的核心代码"表里。
 
 ## 安全
 
