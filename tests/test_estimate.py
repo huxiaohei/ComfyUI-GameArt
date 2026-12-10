@@ -4,7 +4,7 @@ from typing import Any
 
 from game_art.cli.preset import prune_to
 from game_art.config import Settings
-from game_art.estimate import estimate_cost
+from game_art.estimate import estimate_cost, unpriced
 
 SETTINGS = Settings.model_validate({
     "comfy_root": "/tmp/comfy", "config_dir": "/tmp/cfg",
@@ -61,3 +61,28 @@ def test_sound_effect_by_requested_seconds() -> None:
     assert estimate_cost(wf, s) == round(TXT + 0.0026, 4)
     wf["proc"]["inputs"]["source"] = "/x/hit_1_00001.wav"  # 重做：扩写和出音效都不跑
     assert estimate_cost(wf, s) == 0.0
+
+
+def _sfx(pricing: dict[str, Any]) -> tuple[dict[str, Any], Settings]:
+    raw = (Path(__file__).resolve().parents[1] / "workflows" / "sound_effect.json").read_text(encoding="utf-8")
+    base = SETTINGS.model_dump()
+    s = Settings.model_validate({**base, "profiles": {**base["profiles"], "sound": ["e:sfx"]},
+                                 "pricing": {**base["pricing"], **pricing}})
+    return json.loads(raw), s
+
+
+def test_sound_billed_by_whole_seconds_when_configured() -> None:
+    wf, s = _sfx({"e:sfx": {"per_second": 0.0022, "second_step": 1}})
+    wf["gen"]["inputs"]["duration"] = 0.15  # 要 0.5 秒，按 1 秒计费
+    assert estimate_cost(wf, s) == round(TXT + 0.0022, 4)
+    wf["gen"]["inputs"]["duration"] = 1.0  # 要 1.3 秒，按 2 秒计费
+    assert estimate_cost(wf, s) == round(TXT + 0.0044, 4)
+
+
+def test_unpriced_lists_models_without_a_price() -> None:
+    wf, s = _sfx({})
+    assert unpriced(wf, s) == {"generate": ["e:sfx"], "chat": []}
+    wf, s = _sfx({"e:sfx": {"per_second": 0.002}})
+    assert unpriced(wf, s) == {"generate": [], "chat": []}
+    wf["proc"]["inputs"]["source"] = "/x/hit_1_00001.wav"  # 重做不调模型，没有单价也无所谓
+    assert unpriced(wf, _sfx({})[1]) == {"generate": [], "chat": []}

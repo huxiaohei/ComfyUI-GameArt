@@ -15,18 +15,28 @@ providers:
     # 这些模型走 Gemini 原生出图接口（它们不认 OpenAI 的 /images/generations）。支持通配符。
     # 尺寸会换算成最接近的宽高比（1536x1024 → 3:2）；不支持透明背景和遮罩局部重绘。
     gemini_image_models: ["gemini-*"]
+    # 出音效的模型：走 ElevenLabs 的原生音效接口（POST <接口地址>/sound-generation），用的是上面同一个地址、
+    # 同一把密钥，不用另开账号。这些模型不在 /v1/models 的列表里，ga config check 按这里的声明放行。支持通配符。
+    sound_models: ["eleven_text_to_sound_*"]
+    # 写进音效的 .json 和定稿给出的 CREDITS 那一行。2026-12-10 查到的情况：aihubmix 的条款说输出的权利
+    # 以上游厂商的条款为准；ElevenLabs 的条款只说"套餐允许商用时才能商用"，没有提经第三方转发的情形。
+    # 所以这里如实写"未核实"，核实后再改。
+    license:
+      name: 经 aihubmix 中转调用 ElevenLabs 音效模型，商用授权未核实
+      url: https://aihubmix.com/legal/terms
     timeout: 120
 
-  # 出音效（文字生成短音效）。密钥写进同目录的 .env：ELEVENLABS_API_KEY=...
-  # 要开付费套餐才能商用（免费套餐不能商用，还要署名）；条款原文见 license.url。
-  elevenlabs:
-    type: elevenlabs_sfx
-    base_url: https://api.elevenlabs.io/v1
-    api_key_env: ELEVENLABS_API_KEY
-    timeout: 120
-    license:
-      name: ElevenLabs Sound Effects Terms（ElevenCreative Terms 附件 4，付费套餐可商用）
-      url: https://elevenlabs.io/sound-effects-terms
+  # 另一种写法：直连 ElevenLabs 出音效（不经中转站）。要另开 ElevenLabs 账号，密钥写进 .env：ELEVENLABS_API_KEY=...
+  # 用它时把下面 profiles.sound 和 pricing 里的 aihubmix 换成 elevenlabs（单价见 pricing 里的注释）。
+  # 条款说"套餐允许商用时才能商用"，音效不能单独转卖或做成素材库；原文见 license.url。
+  # elevenlabs:
+  #   type: elevenlabs_sfx
+  #   base_url: https://api.elevenlabs.io/v1
+  #   api_key_env: ELEVENLABS_API_KEY
+  #   timeout: 120
+  #   license:
+  #     name: ElevenCreative Terms 附件 4（Sound Effects），套餐允许商用时可商用
+  #     url: https://elevenlabs.io/sound-effects-terms
 
   # 本机模型服务示例（Ollama、LM Studio 等提供 OpenAI 兼容接口的都可以）。
   # 取消注释后刷新 ComfyUI 页面，节点的模型下拉里就会出现 local:qwen2.5:14b。
@@ -54,10 +64,11 @@ profiles:
   image_edit:
     - {provider: aihubmix, model: gpt-image-2.6-sunburst, params: {quality: medium}}
     - {provider: aihubmix, model: gpt-image-1, params: {quality: medium}}   # 上一个不可用时自动换这个
-  # 出音效。output_format 用 mp3 时要装 ffmpeg 来解码；开了高档套餐可以改成 pcm_44100，就不需要 ffmpeg。
+  # 出音效。output_format 用 mp3 时要装 ffmpeg 来解码。直连 ElevenLabs 且开了 Pro 以上的套餐可以改成 pcm_44100，
+  # 就不需要 ffmpeg；中转站认不认 pcm_44100 没有文档、也没有实测过，所以默认还是 mp3。
   # prompt_influence 0–1：越大越贴提示词，越小越放开。
   sound:
-    - {provider: elevenlabs, model: eleven_text_to_sound_v3, params: {output_format: mp3_44100_128, prompt_influence: 0.6}}
+    - {provider: aihubmix, model: eleven_text_to_sound_v3, params: {output_format: mp3_44100_128, prompt_influence: 0.6}}
 
 # 估算价格（美元），键为 "provider:model"。只是按配置估算，请以服务商账单为准。
 # 若上游响应带 usage，token 数也会记入账本（配置了 per_1k_* 才会计入费用）。
@@ -74,9 +85,15 @@ pricing:
   "aihubmix:gpt-4o":
     per_1k_input_tokens: 0.0025
     per_1k_output_tokens: 0.01
-  # 音效按向接口要的秒数计价（2026-12 查得约 0.12 美元/分钟）。最短要 0.5 秒。
-  "elevenlabs:eleven_text_to_sound_v3":
-    per_second: 0.002
+  # 音效按向接口要的秒数计价，最短要 0.5 秒。aihubmix 的模型页（2026-12-10）标价 0.132 美元/分钟，
+  # 按秒计、不足 1 秒按 1 秒算，所以 second_step 写 1：一条 0.15 秒的音效要 0.5 秒，按 1 秒计费。
+  # （同一页的正文里另写着 0.12 美元/分钟，这里按较高的标价估；以账单为准。）
+  "aihubmix:eleven_text_to_sound_v3":
+    per_second: 0.0022
+    second_step: 1
+  # 直连 ElevenLabs 时：约 0.12 美元/分钟，不取整
+  # "elevenlabs:eleven_text_to_sound_v3":
+  #   per_second: 0.002
 
 comfy_url: http://127.0.0.1:8188
 # ComfyUI 的安装目录（里面有 custom_nodes/ 和 main.py 的那一层），必须改成你自己机器上的路径

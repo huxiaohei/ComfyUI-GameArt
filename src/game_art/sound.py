@@ -137,12 +137,14 @@ def credits_line(final: Path, record: dict[str, Any]) -> str:
     """可以直接贴进游戏 audio/CREDITS.md 的一行：| 文件 | 来源 | 授权 |。"""
     when = str(record.get("generated_at") or record.get("saved_at") or "")[:10] or "日期不详"
     model = f"{record.get('provider') or '?'}:{record.get('model') or '?'}"
+    via = f"，经 {record['via']}" if record.get("via") else ""
     lic = record.get("license")
     if isinstance(lic, dict) and lic.get("name"):
         terms = f"{lic['name']} {lic.get('url', '')}".strip()
     else:
-        terms = "（配置里没写这家的授权条款，请补上 providers.<名>.license）"
-    return f"| {final.name} | AI 生成（{model}，{when}），描述和提示词见 {final.with_suffix('.json').name} | {terms} |"
+        terms = "授权没有核实（配置里没写这家的授权条款 providers.<名>.license）"
+    return (f"| {final.name} | AI 生成（{model}{via}，{when}），描述和提示词见 {final.with_suffix('.json').name} "
+            f"| {terms} |")
 
 
 def add_credits(final: Path) -> str:

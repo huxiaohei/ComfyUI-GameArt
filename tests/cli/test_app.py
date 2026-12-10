@@ -369,7 +369,7 @@ def test_config_check_upstream_unreachable_exit_4(cfg: Path, monkeypatch: pytest
     r = runner.invoke(cli.app, ["config", "check", "--json"])
     assert r.exit_code == 4
     d = json.loads(r.stdout)
-    assert d["ok"] is False and [c["ok"] for c in d["checks"]] == [True, False, False]
+    assert d["ok"] is False and [c["ok"] for c in d["checks"] if not c["warn"]] == [True, False, False]
 
 
 @responses.activate
@@ -469,6 +469,54 @@ def test_config_check_sound_provider_needs_key_and_ffmpeg(tmp_path: Path, monkey
     assert "✓ provider el：已设置密钥 EL_KEY" in r.stdout and "✗ ffmpeg" in r.stdout
     assert "secret-el" not in r.stdout + r.stderr
     assert not any("el.test" in str(c.request.url) for c in responses.calls)  # 不去探模型列表
+
+
+@responses.activate
+def test_config_check_says_sound_model_is_declared_not_probed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 音效模型和出图同一家：不在 /models 里，按 sound_models 声明放行，并照实说接口没查
+    p = write_cfg(tmp_path, comfy_url=CB,
+                  providers={"aihubmix": {"type": "openai_compatible", "base_url": "https://example.test/v1",
+                                          "api_key_env": "COMFYUI_LLM_BASE_KEY", "sound_models": ["eleven_*"]}},
+                  profiles={"text": ["aihubmix:txt-model"], "sound": [
+                      {"provider": "aihubmix", "model": "eleven_sfx", "params": {"output_format": "pcm_44100"}}]},
+                  pricing={"aihubmix:txt-model": {"per_1k_input_tokens": 0.001}})
+    monkeypatch.setenv("GAME_ART_CONFIG", str(p))
+    monkeypatch.setenv("COMFYUI_LLM_BASE_KEY", "sk-secret")
+    responses.get("https://example.test/v1/models", json={"data": [{"id": "txt-model"}]})
+    responses.get(f"{CB}/api/system_stats", json={})
+    responses.get(f"{CB}/api/object_info", json={"GACloudGenerate": {}})
+    r = runner.invoke(cli.app, ["config", "check"])
+    assert r.exit_code == 0, r.output
+    assert "配置的 1 个模型都可用；音效模型 eleven_sfx 按 sound_models 声明放行" in r.stdout and "没查" in r.stdout
+    assert "! 单价：aihubmix:eleven_sfx 没有配单价" in r.stdout
+    assert "ffmpeg" not in r.stdout  # pcm 不用解码
+
+
+def _sfx_wf(tmp_path: Path) -> Path:
+    wf = {"gen": {"class_type": "GASoundGenerate", "inputs": {"prompt": "p", "duration": 0.15, "profile": "sound",
+                                                             "tag": ""}}}
+    p = tmp_path / "sfx.json"
+    p.write_text(json.dumps(wf), encoding="utf-8")
+    return p
+
+
+def test_dry_run_without_price_says_unknown_not_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg_path = write_cfg(tmp_path, profiles={"sound": ["aihubmix:eleven_sfx"]}, pricing={})
+    monkeypatch.setenv("GAME_ART_CONFIG", str(cfg_path))
+    r = runner.invoke(cli.app, ["run", str(_sfx_wf(tmp_path)), "--dry-run"])
+    assert r.exit_code == 0, r.output
+    assert "估不出来" in r.stderr and "aihubmix:eleven_sfx 没有配单价" in r.stderr
+    # 带 --max-cost 时不放行
+    r = runner.invoke(cli.app, ["run", str(_sfx_wf(tmp_path)), "--dry-run", "--max-cost", "0.01", "--json"])
+    assert r.exit_code == 3 and json.loads(r.stdout)["error"]["code"] == "no_pricing"
+
+
+def test_dry_run_estimate_rounds_up_to_billing_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg_path = write_cfg(tmp_path, profiles={"sound": ["aihubmix:eleven_sfx"]},
+                         pricing={"aihubmix:eleven_sfx": {"per_second": 0.0022, "second_step": 1}})
+    monkeypatch.setenv("GAME_ART_CONFIG", str(cfg_path))
+    r = runner.invoke(cli.app, ["run", str(_sfx_wf(tmp_path)), "--dry-run", "--max-cost", "0.01"])
+    assert r.exit_code == 0 and "估算费用 0.0022 美元" in r.stderr
 
 
 def test_comfy_export_editor_only_with_sets_and_out(stub_comfy: type[StubComfy], tmp_path: Path) -> None:

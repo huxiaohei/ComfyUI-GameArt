@@ -22,9 +22,9 @@ from game_art.cli import preset
 from game_art.comfy.client import ComfyClient
 from game_art.comfy.editor import to_editor_graph
 from game_art.comfy.workflow import apply_sets, find_uploads, load_workflow
-from game_art.config import is_sound_provider, load_settings
+from game_art.config import is_sound_model, is_sound_provider, load_settings
 from game_art.errors import BudgetExceeded, GAError, InputError
-from game_art.estimate import estimate_cost
+from game_art.estimate import estimate_cost, unpriced
 from game_art.ledger import Ledger
 from game_art.models import probe_models
 from game_art.paths import REPO_ROOT
@@ -115,8 +115,8 @@ def config_check(as_json: bool = typer.Option(False, "--json", help="stdout 输�
         settings = load_settings()
         checks: list[dict[str, Any]] = []
 
-        def add(name: str, ok: bool, msg: str, fix: str = "", kind: str = "local") -> None:
-            checks.append({"name": name, "ok": ok, "message": msg, "fix": fix, "kind": kind})
+        def add(name: str, ok: bool, msg: str, fix: str = "", kind: str = "local", warn: bool = False) -> None:
+            checks.append({"name": name, "ok": ok, "message": msg, "fix": fix, "kind": kind, "warn": warn})
 
         add("配置文件", True, f"已加载，配置目录 {settings.config_dir}")
         for name, cfg in settings.providers.items():
@@ -130,11 +130,14 @@ def config_check(as_json: bool = typer.Option(False, "--json", help="stdout 输�
                 continue
             if is_sound_provider(settings, name):
                 # 音效厂商没有模型列表接口；不为了检查去出一条（要花钱），只确认密钥已经设了
-                add(label, True, f"已设置密钥 {cfg.api_key_env}（是否有效要出一条才知道）")
+                add(label, True, f"已设置密钥 {cfg.api_key_env}；音效接口没有不花钱的探测办法，"
+                                 "通不通、密钥对不对都没查，要出一条才知道")
                 continue
             kind, msg, upstream_models = probe_models(base_url, key)
             if kind == "ok":
-                wanted = sorted({t.model for ts in settings.profiles.values() for t in ts if t.provider == name})
+                used = sorted({t.model for ts in settings.profiles.values() for t in ts if t.provider == name})
+                sounds = [m for m in used if is_sound_model(settings, name, m)]
+                wanted = [m for m in used if m not in sounds]
                 declared = [m for m in wanted if m not in upstream_models and m in cfg.unlisted_models]
                 missing = [m for m in wanted if m not in upstream_models and m not in cfg.unlisted_models]
                 if missing:
@@ -143,6 +146,10 @@ def config_check(as_json: bool = typer.Option(False, "--json", help="stdout 输�
                         "若确认接口可用只是未列出，加入该 provider 的 unlisted_models")
                 else:
                     note = f"（其中 {', '.join(declared)} 按 unlisted_models 声明放行）" if declared else ""
+                    if sounds:
+                        # 音效模型不在 /models 里，接口也没有不花钱的探测办法：照实说是按声明放行的
+                        note += (f"；音效模型 {', '.join(sounds)} 按 sound_models 声明放行，"
+                                 "音效接口通不通没查，要出一条才知道")
                     add(label, True, f"{base_url}/models 可访问（{msg}），配置的 {len(wanted)} 个模型都可用{note}")
             elif kind == "bad_response":
                 add(label, False, f"{base_url}/models {msg}",
@@ -151,7 +158,13 @@ def config_check(as_json: bool = typer.Option(False, "--json", help="stdout 输�
                 add(label, False, msg, f"检查 {cfg.api_key_env} 的值是否正确")
             else:
                 add(label, False, f"{base_url}/models {msg}", "检查网络与 base_url", kind="upstream")
-        if any(is_sound_provider(settings, t.provider) and str(t.params.get("output_format", "mp3")).startswith("mp3")
+        priced = set(settings.pricing)
+        no_price = sorted({f"{t.provider}:{t.model}" for ts in settings.profiles.values() for t in ts} - priced)
+        if no_price:
+            add("单价", True, f"{', '.join(no_price)} 没有配单价（pricing），用到它们时费用估不出来或偏低",
+                warn=True)
+        if any(is_sound_model(settings, t.provider, t.model)
+               and str(t.params.get("output_format", "mp3")).startswith("mp3")
                for ts in settings.profiles.values() for t in ts):
             try:
                 add("ffmpeg", True, f"找到 {audio.find_ffmpeg(settings.ffmpeg)}（解码 mp3 音效用）")
@@ -178,7 +191,8 @@ def config_check(as_json: bool = typer.Option(False, "--json", help="stdout 输�
             _emit_json({"ok": ok, "checks": checks})
         else:
             for c in checks:
-                typer.echo(f"{'✓' if c['ok'] else '✗'} {c['name']}：{c['message']}")
+                mark = "✗" if not c["ok"] else ("!" if c["warn"] else "✓")
+                typer.echo(f"{mark} {c['name']}：{c['message']}")
                 if not c["ok"] and c["fix"]:
                     typer.echo(f"    修复：{c['fix']}")
         if code:
@@ -318,11 +332,25 @@ def _fill_tags(wf: dict[str, Any], tag: str) -> None:
 
 
 def _check_cost(wf: dict[str, Any], max_cost: float | None) -> float:
-    """按配置估算这次的费用；超过 --max-cost 就不提交（退出码 9）。"""
-    est = estimate_cost(wf, load_settings())
+    """按配置估算这次的费用并告诉使用者；超过 --max-cost 就不提交（退出码 9）。
+    出图、出音效的模型没配单价时估算没有意义：照实说"估不出来"，带了 --max-cost 就不提交（退出码 3）。"""
+    settings = load_settings()
+    est = estimate_cost(wf, settings)
+    missing = unpriced(wf, settings)
+    if missing["generate"]:
+        names = "、".join(missing["generate"])
+        if max_cost is not None:
+            raise InputError("no_pricing", (
+                f"{names} 没有配单价，估不出这次要花多少钱，带着 --max-cost 不能提交："
+                "在 config.yaml 的 pricing 里补上它的单价"), {"unpriced": missing["generate"]})
+        _err(f"估算费用：估不出来。{names} 没有配单价（config.yaml 的 pricing），这次不是不花钱；"
+             f"其余部分约 {est:.4f} 美元")
+        return est
     if max_cost is not None and est > max_cost:
         raise BudgetExceeded("over_max_cost", f"估算这次要花 {est:.4f} 美元，超过了 --max-cost {max_cost:g}，没有提交",
                              {"estimate": est, "max_cost": max_cost})
+    note = f"（不含 {'、'.join(missing['chat'])} 的文字、看图费用：没有配单价）" if missing["chat"] else ""
+    _err(f"估算费用 {est:.4f} 美元{note}")
     return est
 
 
@@ -477,7 +505,7 @@ def _run_preset(client: ComfyClient, wf: dict[str, Any], preset_path: Path, *, t
                 max_cost: float | None, dry_run: bool, as_json: bool, extra: dict[str, Any] | None = None) -> None:
     """预设类命令的公共部分：补 tag → 估算费用 → 提交 → 等待 → 记下预设 → 报告新图。"""
     _fill_tags(wf, tag)
-    _err(f"估算费用 {_check_cost(wf, max_cost):.4f} 美元")
+    _check_cost(wf, max_cost)
     if dry_run:
         _emit_json(wf)
         return
@@ -532,7 +560,7 @@ def run(
         assert workflow is not None
         wf = _with_item(load_workflow(workflow), item, sets)
         _fill_tags(wf, run_tag)
-        _err(f"估算费用 {_check_cost(wf, max_cost):.4f} 美元")
+        _check_cost(wf, max_cost)
         if dry_run:
             _emit_json(wf)
             return
@@ -673,7 +701,7 @@ def qc(
         wf = preset.prepare_qc(wf, png)
         tag = _new_tag("qc")
         _fill_tags(wf, tag)
-        _err(f"估算费用 {_check_cost(wf, max_cost):.4f} 美元")
+        _check_cost(wf, max_cost)
         if dry_run:
             _emit_json(wf)
             return

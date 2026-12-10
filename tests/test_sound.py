@@ -88,6 +88,12 @@ def test_finalize_writes_credits(tmp_path: Path) -> None:
         sound.finalize(wav, "hit_1", force=False)
 
 
+def test_credits_say_which_relay_and_unverified_license(tmp_path: Path) -> None:
+    record = {"provider": "aihubmix", "model": "sfx_v3", "via": "aihubmix.com", "generated_at": "2026-12-10T08:00:00"}
+    line = sound.credits_line(tmp_path / "hit_1.wav", record)
+    assert "AI 生成（aihubmix:sfx_v3，经 aihubmix.com，2026-12-10）" in line and "授权没有核实" in line
+
+
 def test_src_wav_is_not_a_candidate(tmp_path: Path) -> None:
     wav = make_candidate(tmp_path)
     with pytest.raises(InputError):

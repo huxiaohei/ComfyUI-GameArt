@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, Literal
 
-from ..config import Settings, Target
+from ..config import Settings, Target, is_sound_model
 from ..errors import GAError, InputError, UpstreamError
 from ..ledger import Ledger
 from .base import ChatResult, ImageRequest, ImageResult, Message, Provider, SoundProvider, SoundRequest, SoundResult
@@ -109,6 +109,11 @@ class Router:
 
     def sound(self, profile: str, req: SoundRequest, *, tag: str) -> tuple[SoundResult, Target]:
         def call(p: SoundProvider, t: Target) -> SoundResult:
+            # 同一家既有文字、出图模型又有音效模型时，挡住把别的模型发到音效接口
+            if t.provider in self.settings.providers and not is_sound_model(self.settings, t.provider, t.model):
+                raise InputError("not_sound_model", (
+                    f"{t.provider}:{t.model} 不是出音效的模型：请把它写进 providers.{t.provider}.sound_models，"
+                    "或换一个音效模型"))
             merged = req.model_copy(update={"params": {**t.params, **req.params}})
             return p.sound(merged, model=t.model)
 

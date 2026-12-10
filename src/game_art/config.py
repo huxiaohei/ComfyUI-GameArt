@@ -1,7 +1,9 @@
 """配置模型、加载与 .env 解析。"""
 from __future__ import annotations
 
+import math
 import os
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Self
 
@@ -29,6 +31,9 @@ class ProviderConfig(BaseModel):
     gemini_image_models: list[str] = Field(default_factory=list)
     # Gemini 原生接口的地址；不写时由 base_url 推出（把结尾的 /v1 换成 /gemini）
     gemini_base_url: str = ""
+    # 走 ElevenLabs 原生音效接口（POST <base_url>/sound-generation）的模型名（支持通配符）。
+    # 中转站用同一个地址、同一把密钥转发音效模型时写在这里，就不用另配一家；这些模型不在 /models 列表里
+    sound_models: list[str] = Field(default_factory=list)
     timeout: float = 120
     extra: dict[str, Any] = Field(default_factory=dict)
     # 生成内容的授权条款（name、url），写进音效的 .json 和定稿给出的 CREDITS 那一行
@@ -62,6 +67,16 @@ class Pricing(BaseModel):
     per_1k_input_tokens: float = 0
     per_1k_output_tokens: float = 0
     per_second: float = 0  # 音效按请求的秒数计价
+    # 音效按多少秒一档向上取整计费：1 表示不足 1 秒按 1 秒算（aihubmix），0 表示不取整（ElevenLabs 直连）
+    second_step: float = 0
+
+    def billed_seconds(self, seconds: float) -> float:
+        if self.second_step <= 0:
+            return seconds
+        return math.ceil(round(seconds / self.second_step, 6)) * self.second_step
+
+    def sound_cost(self, seconds: float) -> float:
+        return self.per_second * self.billed_seconds(seconds)
 
 
 class Settings(BaseModel):
@@ -119,21 +134,29 @@ SOUND_PROVIDER_TYPES = ("elevenlabs_sfx",)  # 只能出音效的厂商类型
 
 
 def is_sound_provider(settings: Settings, name: str) -> bool:
+    """这一家是不是只能出音效（没有模型列表接口，也不能用来扩写、出图）。"""
     cfg = settings.providers.get(name)
     return cfg is not None and cfg.type in SOUND_PROVIDER_TYPES
+
+
+def is_sound_model(settings: Settings, provider: str, model: str) -> bool:
+    """这个模型是不是出音效的：只出音效的厂商的全部模型，或别的厂商在 sound_models 里声明的。"""
+    cfg = settings.providers.get(provider)
+    if cfg is None:
+        return False
+    return cfg.type in SOUND_PROVIDER_TYPES or any(fnmatchcase(model, pat) for pat in cfg.sound_models)
 
 
 def model_choices(settings: Settings, *, sound: bool = False) -> list[str]:
     """节点"模型"下拉的选项：先是各 profile 名，再是配置里出现过的 provider:model。
     sound 为真时只列出音效的模型组和模型，否则只列出其余的（出音效的模型放进文字、出图的下拉里只会选错）。"""
     profiles = {k: v for k, v in settings.profiles.items()
-                if bool(v) and all(is_sound_provider(settings, t.provider) for t in v) == sound}
+                if bool(v) and all(is_sound_model(settings, t.provider, t.model) for t in v) == sound}
     out = list(profiles)
     for targets in profiles.values():
         out += [f"{t.provider}:{t.model}" for t in targets]
     for name, cfg in settings.providers.items():
-        if is_sound_provider(settings, name) == sound:
-            out += [f"{name}:{m}" for m in cfg.models]
+        out += [f"{name}:{m}" for m in cfg.models if is_sound_model(settings, name, m) == sound]
     return list(dict.fromkeys(out))
 
 

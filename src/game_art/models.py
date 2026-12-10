@@ -8,7 +8,7 @@ from typing import Any
 
 import requests
 
-from .config import Settings, is_sound_provider, model_choices
+from .config import Settings, is_sound_model, is_sound_provider, model_choices
 from .errors import GAError
 
 CACHE_FILE = "models_cache.json"
@@ -108,5 +108,6 @@ def all_model_choices(settings: Settings) -> list[str]:
         if is_sound_provider(settings, name):
             continue
         listed = provider_models(settings, name)
-        out += [f"{name}:{m}" for m in sorted({*listed, *cfg.unlisted_models})]
+        out += [f"{name}:{m}" for m in sorted({*listed, *cfg.unlisted_models})
+                if not is_sound_model(settings, name, m)]
     return list(dict.fromkeys(out))

@@ -190,8 +190,13 @@ ComfyUI 的图不能成环，节点之间也只能顺着连线传数据。凡是
 
 **短音效**（2026-12 应《三国守御录》的需求加的，需求原文见那个项目给的"音效生成流水线"；设计在 `docs/superpowers/specs/2026-12-10-sound-effects-design.md`）。走法和出图一样：清单选一条 → 扩写 → 出音效 → 本机处理 → 保存 → 修 / 定稿。
 
-- **为什么是 ElevenLabs 直连**：调研时（2026-12-10）比较过 aihubmix 转发（模型页有 Eleven SFX v3，但找不到接口文档和价格，授权是否随转发也说不清）、Stability 接口（每条 0.08 美元、最短 1 秒）、本机开源模型（这台 Mac 跑不跑得动没验证）。ElevenLabs 约 0.002 美元/秒、付费套餐可商用，条款写进了配置的 `license`。厂商、模型名、单价都只在配置里，`elevenlabs_sfx` 只是一种 provider 类型。
-- **出音效的厂商和出图的分开**：`SoundProvider` 是单独的协议，`registry.get_sound_provider` 单独实例化，`Router.sound` 复用 `_run`（按顺序尝试、每次记账，`kind="sound"`、`seconds`）。`config.is_sound_provider` 决定模型下拉怎么分：文字、出图节点的下拉里没有音效的模型组，`model_choices(sound=True)` 只给「出音效」节点用；`models.provider_models` 不去探音效厂商的 `/models`，`ga config check` 对它们只看密钥设没设、ffmpeg 在不在。
+- **出音效走中转站，整个项目只配一家**（2026-12-10 按《三国守御录》的问题报告改的）。最初做成 ElevenLabs 直连，设计文档里还写了"和仓库主人确认过"，其实仓库主人没有 ElevenLabs 的账号，也不打算开，结果流水线做完了却出不了音效。教训：**没有问过的事不要写成"确认过"**；要求使用者多开一个账号、多配一把密钥之前先问。现在默认是中转站（aihubmix）用同一个地址、同一把密钥转发 Eleven SFX v3，走 ElevenLabs 的原生接口 `POST <base_url>/sound-generation`。直连仍可配置（`type: elevenlabs_sfx`）。调研时还比较过 Stability 接口（每条 0.08 美元、最短 1 秒）和本机开源模型（这台 Mac 跑不跑得动没验证）。
+- **音效模型怎么归到中转站那一家**：`ProviderConfig.sound_models`（通配符，写法照 `gemini_image_models`），而不是另配一个 `elevenlabs_sfx` 类型的 provider 再把地址指过去。理由：配置里真的只有一家，地址和密钥变量只写一遍；账本、记录、CREDITS 里的厂商名就是实际收钱的那家（`aihubmix:eleven_text_to_sound_v3`），不会让人以为是直连的。`config.is_sound_model(settings, provider, model)` 判断一个模型是不是出音效的（纯音效厂商的全部模型，或 `sound_models` 里声明的），模型下拉、`config check`、`Router.sound` 都用它；`is_sound_provider` 只剩"这一家要不要去探 `/models`"一个用处。`registry.get_sound_provider` 对声明了 `sound_models` 的 `openai_compatible` 厂商也返回 `ElevenLabsSFXProvider`，并让它多带一个 `Authorization: Bearer` 头（中转站的音效接口认 `xi-api-key` 还是 Bearer 没有文档，两个都带）。`Router.sound` 挡住把同一家的非音效模型发到音效接口（`not_sound_model`）。
+- **`config check` 对音效模型只能"按声明放行"**：它不在 `/v1/models` 里；音效接口没有不花钱的探测办法（中转站对不带时长的请求按 5 秒计费，不敢拿残缺的请求去试），所以输出里照实写"没查"。没配单价的模型另出一行 `! 单价`（`warn`，不算失败）。
+- **估价**：`Pricing.second_step` 是计费的取整档（中转站按秒向上取整，写 1；直连不取整），`Pricing.sound_cost` 被估价、账本、节点三处共用。`estimate._charges` 列出一次运行里每一笔要花钱的调用，`estimate_cost` 和 `unpriced` 都从它算；出图、出音效的模型没配单价时 `cli._check_cost` 说"估不出来"，带了 `--max-cost` 就抛 `no_pricing`（退出码 3）。只是文字、看图模型没配单价时照常放行，在估算后面注明不含哪些（否则现有的出图预设大多会被拦住）。
+- **授权没有核实**（2026-12-10 查的）：aihubmix 条款（`/legal/terms` 2.1、12.2）说输出的权利以上游条款为准；ElevenLabs 的音效条款说"套餐允许商用时才能商用"、不能单独转卖或做成素材库，没提经第三方转发。所以示例配置的 `license` 写"商用授权未核实"，记录里多一个 `via`（请求发到的域名），`credits_line` 带上"经 xxx"。核实之前不要在文档或配置里写"可商用"。
+- **没有实测过的**：经中转站实际出一条通不通（认不认两个头、认不认 `output_format` 和 `prompt_influence`）；中转站支不支持 `pcm_44100`（模型页没有参数列表；直连时它要 Pro 以上套餐），所以默认仍是 mp3 加 ffmpeg；中转站模型页的价格有两个数（标价 0.132、正文 0.12 美元/分钟），示例按 0.132。
+- **出音效和出图是两套协议**：`SoundProvider` 是单独的协议，`registry.get_sound_provider` 单独实例化，`Router.sound` 复用 `_run`（按顺序尝试、每次记账，`kind="sound"`、`seconds`）。文字、出图节点的下拉里没有音效的模型组和模型，`model_choices(sound=True)` 只给「出音效」节点用；`models.provider_models` 不去探纯音效厂商的 `/models`。
 - **最短 0.5 秒**：接口出不了更短的，所以 `requested_seconds` 向模型要 max(0.5, 目标 + 0.3) 秒（多 0.3 秒给找截断点留余地），估价、记账都按这个秒数。截短在本机做：`audio._quiet_cut` 先量窗口（目标 ±0.05 秒）里 5 毫秒能量最小的值，再在不超过它 4 倍的点里取离目标最近的。最初直接取能量最小的点，结果一路衰减的声音总是截在窗口最右边，偏长 0.05 秒。
 - **原始声音单独存**：每条候选旁边有 `.src.wav`。`ga fix` 和编辑器的「按处理参数重做这条」都是从它出发、用记录里的处理参数叠加这次的改动重新算，所以改几次都不会累积损失。处理参数（`audio.ProcessParams`）和判定线（`QCLimits`）记在 `.json` 的 `process.params`、`qc_limits`，命令行就是靠它们和编辑器算得一样。
 - **编辑器里的重做**：和「修这张」同一套机制。「本机处理」的 `audio`、`meta` 是按需读取的输入；`save_sound.js` 把「保存音效」最近保存的那条 wav 路径写进处理节点的 `source` 再排队，`check_lazy_status` 看到它就不向上游要，扩写和出音效都不运行，然后脚本立刻清空 `source`。`estimate.py` 也认这个：`source` 不为空时上游不计费。
@@ -217,7 +222,8 @@ ComfyUI 的图不能成环，节点之间也只能顺着连线传数据。凡是
 | 调整序列帧的画布、切法、检查的阈值 | `sprite.py` 的 `LAYOUTS`、`SOLID_ALPHA`、`SIZE_JUMP`；拼提示词的固定那段话在 `sheet_brief` |
 | 调整音效的处理默认值、质检判定线 | `audio.py` 的 `ProcessParams`、`QCLimits`（节点上的默认值在 `sound_process.py` 里，两处一起改） |
 | 调整音效扩写的写法 | `src/game_art/prompts/expand_sfx.md` |
-| 换出音效的厂商 | 新写一个 `SoundProvider`，在 `registry.get_sound_provider` 加分支，类型名加进 `config.SOUND_PROVIDER_TYPES` |
+| 让中转站的另一个音效模型可用 | 配置：加进那一家的 `sound_models`，再写进 `profiles.sound` 和 `pricing` |
+| 换出音效的厂商（接口不是 ElevenLabs 那种） | 新写一个 `SoundProvider`，在 `registry.get_sound_provider` 加分支，类型名加进 `config.SOUND_PROVIDER_TYPES` |
 | 调整质检的标准和问题的写法 | `src/game_art/prompts/qc.md`（序列帧是 `qc_sheet.md`）；共性问题的归并在 `prompts/common_issues.md` |
 | 改合成版式 | `examples/layouts/` 下的 YAML，不用改代码 |
 
@@ -251,6 +257,7 @@ ComfyUI 的图不能成环，节点之间也只能顺着连线传数据。凡是
 | 检查配置和环境 | `ga config check` |
 | 把节点和工作流装进 ComfyUI | `ga comfy install [--comfy-root P]` |
 | 重新生成编辑器格式工作流 | `ga comfy export-editor` |
+| 给项目生成一份预设 | `ga comfy export-editor --only sound_effect --out <项目>/sfx.json --set style.path=… --set expand.briefs_path=… --set save.subfolder=…`（`--set`、`--out` 只能和 `--only` 一起用） |
 | 续等已提交的任务 | `ga comfy wait <prompt_id> [--timeout S] [--out D]` |
 | 文案 → 资源 | `ga run workflows/text_to_asset.json --set expand.brief=<描述> --set gen.n=1` |
 | 参考图 + 文案 → 资源 | `ga run workflows/ref_to_asset.json --set ref.paths=<图片路径> --set expand.brief=<描述>`（多张用分号隔开） |
@@ -296,7 +303,7 @@ ComfyUI 的图不能成环，节点之间也只能顺着连线传数据。凡是
 |---|---|---|
 | 0 | 成功 | |
 | 2 | 用法错误 | 对照 `--help` 修正 |
-| 3 | 本地输入错误（配置、缺密钥、文件、`--set` 路径、挑选编号等） | 按错误信息修正 |
+| 3 | 本地输入错误（配置、缺密钥、文件、`--set` 路径、挑选编号等；带 `--max-cost` 而出图或出音效的模型没配单价也算） | 按错误信息修正 |
 | 4 | 上游错误（云端或 ComfyUI 不可达、报错） | `ga config check` 定位；错误里会列出每个目标的原因 |
 | 5 | 等待超时，任务**未**取消 | `ga comfy wait <prompt_id>`；批量用 `ga batch resume` |
 | 6 | ComfyUI 执行失败 | 看错误详情，常见是节点缺依赖 |
@@ -401,5 +408,5 @@ generate ──▶ qc ──▶ route ──┐ 还有没处理完的项：回�
 - **预算核算要求 ComfyUI 和命令行共用同一份配置**（同一个 `data_dir`），否则账本会分叉。
 - **模板合成的文字需要自备字体**：字体文件不随仓库分发。示例版式引用的思源宋体要先按 `examples/fonts/README.md` 下载，否则会报"字体文件不存在"。`font: default` 是 Pillow 自带字体，没有中文字形。
 - **序列帧不适合循环晃动的东西**（烧着的火、飘动的旗）：模型画出来的几帧几乎一样。序列图每格只有约 512 像素，细节比单张图少。只支持 2×2、3×2、4×2、2×3 四种排法。预览动图是 GIF，只有 256 色、时间精确到百分之一秒，只用来看动作，不是成品。
-- **音效最短只能向模型要 0.5 秒**，更短的靠本机截；每条至少按 0.5 秒计费。需要 ffmpeg 解码 mp3（`output_format` 改成 `pcm_44100` 就不用，但要 ElevenLabs 较高档的套餐）。响度是短片段近似值，不能和标准 LUFS 比。"好不好听"程序判断不了。
+- **音效最短只能向模型要 0.5 秒**，更短的靠本机截；经中转站时不足 1 秒按 1 秒计费。经中转站生成的音效能不能商用没有核实；`ga config check` 查不了音效接口通不通。需要 ffmpeg 解码 mp3（`output_format` 改成 `pcm_44100` 就不用，但要 ElevenLabs 较高档的套餐）。响度是短片段近似值，不能和标准 LUFS 比。"好不好听"程序判断不了。
 - **本机模型只能用于文字类节点。**

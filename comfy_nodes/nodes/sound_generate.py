@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from game_art import audio
 from game_art.briefs import MAX_DURATION, MIN_DURATION
@@ -78,10 +79,13 @@ class GASoundGenerate:
         x = audio.decode(result.data, result.format, ffmpeg=router.settings.ffmpeg)
         pricing = router.settings.pricing.get(f"{target.provider}:{target.model}")
         provider_cfg = router.settings.providers.get(target.provider)
+        # via：请求实际发到了哪个域名。经中转站出的和直连出的授权不一样，记录里要分得清
+        via = urlsplit(router.settings.base_url(target.provider)).hostname if provider_cfg else None
         out = dict(meta or {})
-        out.update(kind="sound", prompt=prompt, tag=tag, provider=target.provider, model=target.model,
+        out.update(kind="sound", prompt=prompt, tag=tag, provider=target.provider, model=target.model, via=via,
                    params={**target.params, "duration_seconds": seconds}, duration=round(float(duration), 3),
-                   requested_s=seconds, cost=round((pricing.per_second if pricing else 0.0) * seconds, 6),
+                   requested_s=seconds, billed_s=pricing.billed_seconds(seconds) if pricing else None,
+                   cost=round(pricing.sound_cost(seconds), 6) if pricing else None,
                    generated_at=datetime.now(UTC).isoformat(),
                    license=provider_cfg.license if provider_cfg else None)
         out.pop("negative", None)

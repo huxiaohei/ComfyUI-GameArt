@@ -2,7 +2,8 @@
 
 只是估算：出图按"这个模型组里最贵的那个模型 × 张数"算（失败换下一个时最多只有一个成功计费）；
 音效按"最贵的每秒单价 × 向模型要的秒数"算；
-文字和看图调用按固定的 token 数估（EST_INPUT_TOKENS / EST_OUTPUT_TOKENS）。没写单价的模型记为 0。
+文字和看图调用按固定的 token 数估（EST_INPUT_TOKENS / EST_OUTPUT_TOKENS）。没写单价的模型记为 0，
+unpriced() 把它们列出来，命令行据此提示"估不出来"而不是显示 0。
 """
 from __future__ import annotations
 
@@ -49,7 +50,7 @@ def chat_cost(settings: Settings, profile: str, calls: int = 1) -> float:
 
 
 def sound_cost(settings: Settings, profile: str, seconds: float) -> float:
-    return max((p.per_second for p in _price(settings, profile)), default=0.0) * seconds
+    return max((p.sound_cost(seconds) for p in _price(settings, profile)), default=0.0)
 
 
 def _fix_job(node: dict[str, Any]) -> dict[str, Any] | None:
@@ -83,45 +84,88 @@ def _executed(wf: dict[str, Any]) -> set[str]:
     return seen
 
 
-def estimate_cost(wf: dict[str, Any], settings: Settings) -> float:
-    """估算这个（API 格式）工作流运行一次的费用，美元。"""
+Charge = tuple[str, tuple[str, ...], float]  # (chat / image / sound，可能用到的模型组（取最贵的），次数、张数或秒数)
+
+
+def _charges(wf: dict[str, Any]) -> list[Charge]:
+    """这次运行里每一笔要花钱的调用。"""
     run = _executed(wf)
     images = sum(int(n["inputs"].get("n") or 1) for nid, n in wf.items()
                  if nid in run and n["class_type"] in ("GACloudGenerate", "GACloudEdit")) or 1
-    total = 0.0
-    for nid in run:
+    out: list[Charge] = []
+    for nid in sorted(run):
         node = wf[nid]
         ins, cls = node["inputs"], node["class_type"]
         n = int(ins.get("n") or 1)
         if cls == "GAPromptExpand":
-            total += chat_cost(settings, ins.get("profile", "text"))
+            out.append(("chat", (str(ins.get("profile", "text")),), 1))
         elif cls == "GAReferenceAnalyze":
-            total += chat_cost(settings, ins.get("profile", "vision"))
+            out.append(("chat", (str(ins.get("profile", "vision")),), 1))
         elif cls == "GACloudGenerate":
-            total += max(image_cost(settings, ins.get("profile", "image"), n),
-                         image_cost(settings, ins.get("edit_profile", "image_edit"), n))
+            out.append(("image", (str(ins.get("profile", "image")), str(ins.get("edit_profile", "image_edit"))), n))
         elif cls == "GACloudEdit":
-            total += image_cost(settings, ins.get("profile", "image_edit"), n)
+            out.append(("image", (str(ins.get("profile", "image_edit")),), n))
         elif cls == "GASoundGenerate":
             seconds = requested_seconds(float(ins.get("duration") or 0))
-            total += sound_cost(settings, ins.get("profile", "sound"), seconds)
+            out.append(("sound", (str(ins.get("profile", "sound")),), seconds))
         elif cls == "GAQCScore":
-            total += chat_cost(settings, ins.get("profile", "vision"), images)
+            out.append(("chat", (str(ins.get("profile", "vision")),), images))
         elif cls == "GAQCReview":
-            total += _qc_review_cost(settings, ins, _fix_job(node), images)
+            out += _qc_review_charges(ins, _fix_job(node), images)
+    return out
+
+
+def _qc_review_charges(ins: dict[str, Any], job: dict[str, Any] | None, images: int) -> list[Charge]:
+    vision = (str(ins.get("profile", "vision")),)
+    if job is None:  # 正常质检：每张图一次；多张时再归并一次共性问题
+        if ins.get("auto_qc") is False:
+            return []
+        merged: list[Charge] = [("chat", ("text",), 1)] if images > 1 else []
+        return [("chat", vision, images), *merged]
+    if job.get("resize") is True:
+        return []
+    if job.get("qc") is True:
+        return [("chat", vision, 1)]
+    edit = str(ins.get("edit_model") or "").strip() or str(ins.get("edit_profile", "image_edit"))
+    out: list[Charge] = [("chat", vision, 1), ("image", (edit,), 1)]
+    if ins.get("auto_qc", True) is not False:
+        out.append(("chat", vision, 1))
+    return out
+
+
+def _cost(settings: Settings, kind: str, profile: str, qty: float) -> float:
+    if kind == "image":
+        return image_cost(settings, profile, int(qty))
+    if kind == "sound":
+        return sound_cost(settings, profile, qty)
+    return chat_cost(settings, profile, int(qty))
+
+
+def estimate_cost(wf: dict[str, Any], settings: Settings) -> float:
+    """估算这个（API 格式）工作流运行一次的费用，美元。"""
+    total = sum(max(_cost(settings, kind, profile, qty) for profile in profiles)
+                for kind, profiles, qty in _charges(wf))
     return round(total, 4)
 
 
-def _qc_review_cost(settings: Settings, ins: dict[str, Any], job: dict[str, Any] | None, images: int) -> float:
-    vision = ins.get("profile", "vision")
-    if job is None:  # 正常质检：每张图一次；多张时再归并一次共性问题
-        if ins.get("auto_qc") is False:
-            return 0.0
-        return chat_cost(settings, vision, images) + (chat_cost(settings, "text") if images > 1 else 0.0)
-    if job.get("resize") is True:
-        return 0.0
-    if job.get("qc") is True:
-        return chat_cost(settings, vision)
-    edit = str(ins.get("edit_model") or "").strip() or ins.get("edit_profile", "image_edit")
-    qc = chat_cost(settings, vision) if ins.get("auto_qc", True) is not False else 0.0
-    return chat_cost(settings, vision) + image_cost(settings, edit) + qc
+def _has_rate(kind: str, p: Pricing | None) -> bool:
+    if p is None:
+        return False
+    if kind == "image":
+        return p.per_image > 0
+    if kind == "sound":
+        return p.per_second > 0
+    return p.per_1k_input_tokens > 0 or p.per_1k_output_tokens > 0
+
+
+def unpriced(wf: dict[str, Any], settings: Settings) -> dict[str, list[str]]:
+    """这次运行会用到、但配置里没写单价的模型。generate：出图、改图、出音效的（费用的大头，缺了估算就没有意义）；
+    chat：文字和看图的（缺了估算只是偏低）。"""
+    out: dict[str, set[str]] = {"generate": set(), "chat": set()}
+    for kind, profiles, _ in _charges(wf):
+        for profile in profiles:
+            for t in _targets(settings, profile):
+                label = f"{t.provider}:{t.model}"
+                if not _has_rate(kind, settings.pricing.get(label)):
+                    out["chat" if kind == "chat" else "generate"].add(label)
+    return {k: sorted(v) for k, v in out.items()}

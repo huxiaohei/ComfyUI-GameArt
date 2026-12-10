@@ -157,6 +157,6 @@ ga run workflows/sprite_sheet.json --item hit_arrow
 
 **默认设置**：清单 `examples/sfx/briefs.yaml`，风格卡 `examples/sfx/style_card.yaml`，响度 −16，峰值不超过 −1 dB，存到 `game_art/sfx/`。
 
-**用之前要准备**：ElevenLabs 的付费套餐和密钥、配置里的 `sound` 模型组、ffmpeg。准备步骤、每个参数、费用和授权见 [音效指南](sound.md)。
+**用之前要准备**：不用另开账号，用出图那家中转站的密钥；配置里要有 `sound_models`、`sound` 模型组和单价，还要装 ffmpeg。经中转站生成的音效商用授权目前没有核实。准备步骤、每个参数、费用和授权见 [音效指南](sound.md)。
 
 [← 回到 README](../../README.md)

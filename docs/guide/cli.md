@@ -16,6 +16,7 @@
 | 序列帧 | `ga run workflows/sprite_sheet.json --item hit_arrow`（清单默认是示例那份，换清单加 `--set expand.briefs_path=<清单.yaml>`）；单位的动作加 `--set ref.paths=<定稿图>` |
 | 重新切帧、出预览动图 | `ga slice <序列图.png> [--cols 3 --rows 2 --anchor bottom --fps 12 --loop --bg '#6a994e']`：本机处理、不花钱 |
 | 按项目预设出一张 | `ga run --preset <预设.json> --item <id>`，修图和定稿见下文 |
+| 给项目生成预设 | `ga comfy export-editor --only <工作流名> --out <项目>/<预设>.json --set <节点>.<参数>=<值>`：把某个工作流改几个输入后转成编辑器格式，直接存进项目 |
 | 只看参数，不出图 | 在 `ga run` 后面加 `--dry-run`（不提交、不花钱；用 `--preset` 时要读 ComfyUI 的节点定义） |
 
 `--set <节点>.<参数>=<值>` 可以写多个，节点名就是编辑器里节点标题"·"后面的那个词。常用的有 `style.path`（风格卡）、`ref.paths`（参考图，多张用分号隔开）、`expand.asset_type`、`gen.size`、`gen.n`、`save.subfolder`、`save.name`、`save.clean_alpha`。所有命令都支持 `--json`。
@@ -40,7 +41,7 @@ ga final <候选图.png> --name archer_lv1                                   # �
 - **质检这张（qc）**：按图 `.json` 里的描述和预设的风格卡重新打分，结果写回 `.json`。
 - **定稿（final）**：把图和 `.json` 拷成同目录下的 `<name>.png`、`<name>.json`，`--name` 不写时用候选图去掉编号的名字。定稿已存在时不覆盖，要替换加 `--force`，旧定稿先备份到同目录的 `_final_backup/`。候选图不删。不花钱。
 - **用的是哪个预设**：`ga run --preset` 出的图，`.json` 里记着 `preset`，之后 `fix`、`regen`、`qc` 不用再写。在编辑器里出的图没有这一项，要加 `--preset <预设.json>`。
-- **费用**：这几条命令都支持 `--json`（输出新图路径、质检分数、是否及格、带序号的问题列表、这次花了多少钱）和 `--max-cost <美元>`（按配置估算，超过就不提交，退出码 9）；加 `--dry-run` 只看要提交的内容和估算费用。修一张大约是改图一张加两次看图的钱。配置里没给文字、看图模型写单价时，它们记为 0，报出来的花费和估算都会偏低（质检每次约 1 美分），要算准就在 `pricing` 里补上。
+- **费用**：这几条命令都支持 `--json`（输出新图路径、质检分数、是否及格、带序号的问题列表、这次花了多少钱）和 `--max-cost <美元>`（按配置估算，超过就不提交，退出码 9）；加 `--dry-run` 只看要提交的内容和估算费用。修一张大约是改图一张加两次看图的钱。配置里没给文字、看图模型写单价时，它们记为 0，报出来的花费和估算都会偏低（质检每次约 1 美分），要算准就在 `pricing` 里补上。出图、出音效的模型没写单价时估算会明说"估不出来"，这时带 `--max-cost` 不会提交（退出码 3）。
 - **序列帧**：预设由 `sprite_sheet` 生成时，这几条命令照常用，输出里多一段 `sheet`（对齐后的整图和预览动图的路径、每帧大小、帧检查结果）。`fix`、`regen` 出的新图会重新切帧；想换对齐方式或帧率、或者手动改过图，用 `ga slice <图>` 重切，不写的参数沿用 `.json` 里记的。`ga final` 另存 `<name>.frames.png` 和 `<name>.frames.json`，加 `--layout row` 排成一行，加 `--split` 再在 `<name>.frames/` 里一帧存一张。
 
 这几条命令需要 ComfyUI 开着，而且节点是最新的（更新本仓库后重启 ComfyUI）。批量出图、自动挑图、自动定稿不在这里做，每张图都要有人看过。

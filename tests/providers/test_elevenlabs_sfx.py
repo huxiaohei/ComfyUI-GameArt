@@ -76,3 +76,44 @@ def test_registry_and_choices(tmp_path: pathlib.Path, monkeypatch: pytest.Monkey
         get_provider(s, "el")
     assert model_choices(s) == ["text", "oa:t"]
     assert model_choices(s, sound=True) == ["sound", "el:s"]
+
+
+def _relay(tmp_path: pathlib.Path) -> Settings:
+    """中转站：同一家既有文字模型，又在 sound_models 里声明了音效模型。"""
+    return Settings(
+        providers={"hub": ProviderConfig(type="openai_compatible", base_url=BASE, api_key_env="HUB_KEY",
+                                         sound_models=["eleven_text_to_sound_*"],
+                                         models=["extra", "eleven_text_to_sound_v2"])},
+        profiles={"text": [Target(provider="hub", model="t")],
+                  "sound": [Target(provider="hub", model="eleven_text_to_sound_v3")]},
+        comfy_root=tmp_path, config_dir=tmp_path, data_dir=tmp_path)
+
+
+def test_relay_shares_address_and_key(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
+                                      mocked: rsps.RequestsMock) -> None:
+    s = _relay(tmp_path)
+    monkeypatch.setenv("HUB_KEY", "k")
+    mocked.post(f"{BASE}/sound-generation", body=b"x", content_type="audio/mpeg")
+    get_sound_provider(s, "hub").sound(SoundRequest(prompt="p", duration=1), model="eleven_text_to_sound_v3")
+    headers = mocked.calls[0].request.headers
+    # 中转站认哪个头没有文档：两个都带
+    assert headers["xi-api-key"] == "k" and headers["Authorization"] == "Bearer k"
+    assert model_choices(s) == ["text", "hub:t", "hub:extra"]
+    assert model_choices(s, sound=True) == ["sound", "hub:eleven_text_to_sound_v3", "hub:eleven_text_to_sound_v2"]
+
+
+def test_direct_sends_only_xi_api_key(prov: ElevenLabsSFXProvider, mocked: rsps.RequestsMock) -> None:
+    mocked.post(f"{BASE}/sound-generation", body=b"x", content_type="audio/mpeg")
+    prov.sound(SoundRequest(prompt="p", duration=1), model="m")
+    assert "Authorization" not in mocked.calls[0].request.headers
+
+
+def test_router_refuses_non_sound_model_on_relay(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from game_art.ledger import Ledger
+    from game_art.providers.router import Router
+
+    s = _relay(tmp_path)
+    monkeypatch.setenv("HUB_KEY", "k")
+    with pytest.raises(InputError) as e:  # 没有发出任何请求（没开 mock，发了会报连接错误）
+        Router(s, Ledger(tmp_path / "l.jsonl", s.pricing)).sound("hub:t", SoundRequest(prompt="p", duration=1), tag="t")
+    assert e.value.code == "not_sound_model"

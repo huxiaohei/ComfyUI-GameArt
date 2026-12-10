@@ -45,7 +45,7 @@ class Ledger:
             images * p.per_image
             + input_tokens / 1000 * p.per_1k_input_tokens
             + output_tokens / 1000 * p.per_1k_output_tokens
-            + seconds * p.per_second
+            + p.sound_cost(seconds)
         )
 
     def record(

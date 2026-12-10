@@ -1,4 +1,8 @@
-"""ElevenLabs 文字生成音效接口：POST <base_url>/sound-generation，返回音频的原始字节。"""
+"""ElevenLabs 文字生成音效接口：POST <base_url>/sound-generation，返回音频的原始字节。
+
+直连 ElevenLabs 时密钥放在 xi-api-key 头里。经中转站时（bearer=True）同一把密钥再放一份到
+Authorization: Bearer：中转站的其它接口都认这个头，它的音效接口认哪一个没有文档，两个都带上。
+"""
 from __future__ import annotations
 
 from typing import Any
@@ -15,8 +19,9 @@ _AUDIO_TYPES = ("audio/", "application/octet-stream")
 
 
 class ElevenLabsSFXProvider:
-    def __init__(self, name: str, config: ProviderConfig, api_key: str) -> None:
+    def __init__(self, name: str, config: ProviderConfig, api_key: str, *, bearer: bool = False) -> None:
         self.name = name
+        self._bearer = bearer
         self.config = config
         self._api_key = api_key
         self._base = config.base_url.rstrip("/")
@@ -26,10 +31,12 @@ class ElevenLabsSFXProvider:
         fmt = str(params.pop("output_format", "") or DEFAULT_FORMAT)
         body: dict[str, Any] = {"text": req.prompt, "duration_seconds": req.duration, "model_id": model,
                                 "loop": False, **params}
+        headers = {"xi-api-key": self._api_key, "Content-Type": "application/json"}
+        if self._bearer:
+            headers["Authorization"] = f"Bearer {self._api_key}"
         try:
             resp = requests.post(f"{self._base}/sound-generation", params={"output_format": fmt},
-                                 headers={"xi-api-key": self._api_key, "Content-Type": "application/json"},
-                                 json=body, timeout=self.config.timeout)
+                                 headers=headers, json=body, timeout=self.config.timeout)
         except requests.RequestException as e:
             raise UpstreamError("network_error", f"网络错误 ({self.name}): {e}", {"retryable": True}) from e
         if not resp.ok:
