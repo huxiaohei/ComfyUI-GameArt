@@ -183,7 +183,7 @@ def test_comfy_install_creates_symlinks(tmp_path: Path) -> None:
     r = runner.invoke(cli.app, ["comfy", "install", "--comfy-root", str(root)])
     assert r.exit_code == 0, r.output
     nodes = root / "custom_nodes" / "game_art_nodes"
-    wfs = root / "user" / "default" / "workflows" / "game_art"
+    wfs = root / "user" / "default" / "workflows" / "Galley"
     assert nodes.is_symlink() and nodes.resolve() == (REPO_ROOT / "comfy_nodes").resolve()
     assert wfs.is_symlink() and wfs.resolve() == (REPO_ROOT / "workflows" / "editor").resolve()
     assert not (root / "custom_nodes" / "game_art").exists()
@@ -197,13 +197,31 @@ def test_comfy_install_creates_symlinks(tmp_path: Path) -> None:
 def test_comfy_install_repoints_legacy_workflow_link(tmp_path: Path) -> None:
     # 早期版本把编辑器目录链到 workflows/（API 格式，编辑器打不开）；重装时自动改指 workflows/editor/
     root = tmp_path / "ComfyUI"
-    wfs = root / "user" / "default" / "workflows" / "game_art"
+    wfs = root / "user" / "default" / "workflows" / "Galley"
     wfs.parent.mkdir(parents=True)
     wfs.symlink_to(REPO_ROOT / "workflows", target_is_directory=True)
     r = runner.invoke(cli.app, ["comfy", "install", "--comfy-root", str(root), "--json"])
     assert r.exit_code == 0, r.output
     assert [x["status"] for x in json.loads(r.stdout)["links"]] == ["created", "updated"]
     assert wfs.resolve() == (REPO_ROOT / "workflows" / "editor").resolve()
+
+
+def test_comfy_install_replaces_folder_named_before_rename(tmp_path: Path) -> None:
+    # 改名前侧边栏里的文件夹叫 game_art：是指向本仓库的链接就换成 Galley；别人的同名文件夹不碰
+    root = tmp_path / "ComfyUI"
+    wf_dir = root / "user" / "default" / "workflows"
+    wf_dir.mkdir(parents=True)
+    (wf_dir / "game_art").symlink_to(REPO_ROOT / "workflows" / "editor", target_is_directory=True)
+    r = runner.invoke(cli.app, ["comfy", "install", "--comfy-root", str(root), "--json"])
+    assert r.exit_code == 0, r.output
+    assert [x["status"] for x in json.loads(r.stdout)["links"]] == ["created", "created", "removed"]
+    assert not (wf_dir / "game_art").is_symlink() and (wf_dir / "Galley").is_symlink()
+
+    other = tmp_path / "ComfyUI2" / "user" / "default" / "workflows"
+    (other / "game_art").mkdir(parents=True)
+    (other / "game_art" / "mine.json").write_text("{}")
+    r = runner.invoke(cli.app, ["comfy", "install", "--comfy-root", str(tmp_path / "ComfyUI2"), "--json"])
+    assert r.exit_code == 0 and (other / "game_art" / "mine.json").is_file()
 
 
 def test_comfy_install_refuses_foreign_symlink(tmp_path: Path) -> None:

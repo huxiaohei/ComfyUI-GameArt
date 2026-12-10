@@ -44,6 +44,8 @@ app.add_typer(batch_app, name="batch")
 
 EDITOR_DIR = "editor"  # workflows/editor/：由 API 格式生成的编辑器（图）格式，供 ComfyUI 侧边栏打开
 NODES_LINK = "game_art_nodes"  # 不能叫 game_art：ComfyUI 按目录名导入，会遮蔽核心包
+WORKFLOWS_LINK = "Galley"  # 编辑器侧边栏"工作流"里看到的文件夹名
+OLD_WORKFLOWS_LINK = "game_art"  # 改名前的文件夹名：指向本仓库时安装命令会把它换掉
 GA_NODE_MARKER = "GACloudGenerate"
 
 
@@ -232,9 +234,14 @@ def comfy_install(
         # 编辑器只能打开图格式，所以链接到 workflows/editor/；早期版本链接的是 workflows/（API 格式），自动改指
         plan: list[tuple[Path, Path, Path | None]] = [
             (root / "custom_nodes" / NODES_LINK, REPO_ROOT / "comfy_nodes", None),
-            (root / "user" / "default" / "workflows" / "game_art", editor_dir, REPO_ROOT / "workflows"),
+            (root / "user" / "default" / "workflows" / WORKFLOWS_LINK, editor_dir, REPO_ROOT / "workflows"),
         ]
         states = [_link_state(link, target, legacy) for link, target, legacy in plan]  # 先全部检查，再动手
+        # 改名前侧边栏里的文件夹叫 game_art：它是指向本仓库的链接时去掉（内容都在 workflows/editor/ 里，不会丢）；
+        # 指向别处或者是真的文件夹就不碰
+        old = root / "user" / "default" / "workflows" / OLD_WORKFLOWS_LINK
+        ours = {editor_dir.resolve(), (REPO_ROOT / "workflows").resolve()}
+        drop_old = old.is_symlink() and old.resolve() in ours
         labels = {"ok": "exists", "missing": "created", "legacy": "updated"}
         results: list[dict[str, str]] = []
         for (link, target, _), st in zip(plan, states, strict=True):
@@ -244,10 +251,16 @@ def comfy_install(
                 link.parent.mkdir(parents=True, exist_ok=True)
                 link.symlink_to(target, target_is_directory=True)
             results.append({"link": str(link), "target": str(target), "status": labels[st]})
+        if drop_old:
+            old.unlink()
+            results.append({"link": str(old), "target": str(editor_dir), "status": "removed"})
         if as_json:
             _emit_json({"ok": True, "links": results})
         else:
             for r in results:
+                if r["status"] == "removed":
+                    typer.echo(f"已去掉旧名字的链接：{r['link']}（侧边栏里现在叫 {WORKFLOWS_LINK}）")
+                    continue
                 word = {"exists": "已存在", "created": "已创建", "updated": "已改指"}[r["status"]]
                 typer.echo(f"{word}：{r['link']} -> {r['target']}")
         _err("请重启 ComfyUI 使节点生效。")

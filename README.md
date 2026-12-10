@@ -74,7 +74,7 @@ Galley 把这件事做成一条固定的流程：**风格卡**规定画风，**�
    uv run ga config check
    ```
 
-   再生成编辑器能打开的工作流（同样要 ComfyUI 开着），生成后左侧"工作流"里才会有 `game_art/` 下的内容：
+   再生成编辑器能打开的工作流（同样要 ComfyUI 开着），生成后左侧"工作流"里才会有 `Galley/` 下的内容：
 
    ```bash
    uv run ga comfy export-editor
@@ -86,11 +86,11 @@ Galley 把这件事做成一条固定的流程：**风格卡**规定画风，**�
    uv run ga run workflows/text_to_asset.json --set expand.brief=一座圆筒形的茅草顶小粮仓 --set gen.n=1
    ```
 
-   命令结束时会打印图片保存的位置。也可以在 ComfyUI 编辑器左侧"工作流"里打开 `game_art/text_to_asset`，填好"提示词扩写 · expand"节点的 `brief` 后点运行。
+   命令结束时会打印图片保存的位置。也可以在 ComfyUI 编辑器左侧"工作流"里打开 `Galley/text_to_asset`，填好"提示词扩写 · expand"节点的 `brief` 后点运行。
 
 ## 怎么用
 
-**在 ComfyUI 编辑器里**：左侧"工作流"的 `game_art/` 文件夹里有现成的工作流，打开后先"另存为"再改。
+**在 ComfyUI 编辑器里**：左侧"工作流"的 `Galley/` 文件夹里有现成的工作流，打开后先"另存为"再改。
 
 自带 8 个工作流：出图（带或不带质检）、照参考图改图、风格样张、无缝贴图、模板合成、序列帧、短音效，逐个的介绍见 [工作流](docs/guide/workflows.md)。
 

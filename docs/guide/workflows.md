@@ -1,8 +1,8 @@
 # 工作流
 
-Galley 自带 8 个工作流。文件在 `workflows/`，装好后出现在 ComfyUI 左侧"工作流"的 `game_art/` 文件夹里。
+Galley 自带 8 个工作流。文件在 `workflows/`，装好后出现在 ComfyUI 左侧"工作流"的 `Galley/` 文件夹里。
 
-- **在编辑器里用**：打开后先"另存为"自己的工作流再改。`game_art/` 直接指向本机生成的模板，原地保存会覆盖模板（覆盖了运行 `uv run ga comfy export-editor` 恢复）。
+- **在编辑器里用**：打开后先"另存为"自己的工作流再改。`Galley/` 直接指向本机生成的模板，原地保存会覆盖模板（覆盖了运行 `uv run ga comfy export-editor` 恢复）。
 - **在命令行里用**：`ga run workflows/<名字>.json --set <节点>.<参数>=<值>`。节点名就是下面每个流程图里括号中的词，也是编辑器里节点标题"·"后面的那个词。
 
 | 想做的事 | 用哪个 |

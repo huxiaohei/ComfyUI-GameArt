@@ -4,7 +4,7 @@
 
 ## 项目名
 
-项目叫 **Galley**（2026-12 由 ComfyUI-GameArt 改名，取印刷"校样"的意思）。对外的地方用 Galley：仓库名、README、`pyproject.toml` 的项目名、ComfyUI 节点菜单里的分类（`comfy_nodes/common.py` 的 `CATEGORY`）。代码里的名字**不改**：包名 `game_art`、命令 `ga`、配置目录 `~/.game_art`、节点类前缀 `GA`、编辑器侧边栏的 `game_art/`、临时目录 `game_art_*`、接口前缀 `/game_art/`。已有的预设、配置和账本都靠它们。
+项目叫 **Galley**（2026-12 由 ComfyUI-GameArt 改名，取印刷"校样"的意思）。对外的地方用 Galley：仓库名、README、`pyproject.toml` 的项目名、ComfyUI 节点菜单里的分类（`comfy_nodes/common.py` 的 `CATEGORY`）、编辑器侧边栏"工作流"里的文件夹（`cli/app.py` 的 `WORKFLOWS_LINK`；起初没改，仓库主人看到后要求改的：**使用者看得见的名字都要换**）。代码里的名字**不改**：包名 `game_art`、命令 `ga`、配置目录 `~/.game_art`、节点类前缀 `GA`、`custom_nodes/` 下的链接名 `game_art_nodes`、临时目录 `game_art_*`、接口前缀 `/game_art/`。已有的预设、配置和账本都靠它们。
 
 ## 文档分工
 
@@ -34,7 +34,7 @@ uv run ruff check
 ## 改动时要注意
 
 - `workflows/*.json` 是给命令行和批量流程用的 API 格式；`workflows/editor/*.json` 是由它们生成的编辑器格式（`ga comfy export-editor`），只在本机生成、不入库（已写进 `.gitignore`）。改了节点的输入输出或 API 工作流，要重新生成编辑器格式。
-- ComfyUI 侧边栏里的 `game_art/` 就是链接到 `workflows/editor/` 的，使用者在编辑器里存的工作现场也会落在这里，所以整个目录不提交。
+- ComfyUI 侧边栏里的 `Galley/`（改名前叫 `game_art/`，`ga comfy install` 会把旧的链接换掉）就是链接到 `workflows/editor/` 的，使用者在编辑器里存的工作现场也会落在这里，所以整个目录不提交。
 - 改了 Python 代码要重启 ComfyUI 才生效；改了 `comfy_nodes/web/` 下的脚本刷新页面即可。改完要提醒使用者。
 - 节点的说明文字（`DESCRIPTION`、`tooltip`）是写给不懂技术的美术和策划看的，用大白话。
 - 新增节点：在 `comfy_nodes/nodes/` 新建文件，并加进 `comfy_nodes/nodes/__init__.py` 的注册表；用法写进 `docs/guide/editor.md`，对应的核心代码登记到本文件的"节点对应的核心代码"表里。
